@@ -588,7 +588,8 @@ func TestGCPExpiredTokenNeedsANewBind(t *testing.T) {
 }
 
 func TestGCPProviderIsPinned(t *testing.T) {
-	if p := providers["gcp"]; !slices.Equal(p.hosts, []string{"cloudresourcemanager.googleapis.com", "iam.googleapis.com", "compute.googleapis.com", "sqladmin.googleapis.com"}) || p.rate != providers["google"].rate || p.concurrency != providers["google"].concurrency {
+	if p := providers["gcp"]; !slices.Equal(p.hosts, []string{"cloudresourcemanager.googleapis.com", "iam.googleapis.com", "compute.googleapis.com", "sqladmin.googleapis.com",
+		"storage.googleapis.com", "logging.googleapis.com", "orgpolicy.googleapis.com"}) || p.rate != providers["google"].rate || p.concurrency != providers["google"].concurrency {
 		t.Fatalf("%+v", p)
 	}
 	reg, err := NewRegistry(append(gcpTestOps(), gcpIAMTestOps()...)...)
@@ -615,7 +616,7 @@ func TestGCPOpInvariants(t *testing.T) {
 	}{
 		{"a POST", func(ops []Op) []Op { ops[0].Method = POST; return ops }, "POST is allowed only"},
 		{"another host", func(ops []Op) []Op {
-			ops[4].URL = "https://storage.googleapis.com/storage/v1/b?project={project}"
+			ops[4].URL = "https://bigquery.googleapis.com/bigquery/v2/projects/{project}/datasets"
 			return ops
 		}, "not a literal host"},
 		{"gcp without the binding", func(ops []Op) []Op { ops[4].Auth = NoAuth; return ops }, "GCP reads require"},
@@ -804,6 +805,164 @@ func TestGCPNetworkListsAreProjectedAndMarked(t *testing.T) {
 	}
 	if strings.Contains(w.audit.String(), gcpCanary) || strings.Contains(gcpSeen(sql)+gcpSeen(fw)+gcpSeen(pages[0]), gcpCanary) {
 		t.Fatal("a dropped field passed")
+	}
+	if posts := f.postsSent(); len(posts) != 0 {
+		t.Fatalf("posted %v", posts)
+	}
+}
+
+func gcpStorageTestOps() []Op {
+	op := func(id, u string, params []Param, keep []string) Op {
+		return Op{ID: id, Provider: "gcp", Method: GET, URL: u, Subject: "cloud:gcp:{project}", Level: Observe, Auth: GCPADC, Params: params,
+			Accept: []string{"application/json"}, Keep: keep, MaxBytes: 1 << 20}
+	}
+	paged := []Param{{Name: "project", Type: GCPProject}, {Name: "page_token", Type: Cursor, Optional: true}}
+	list := func(id, u, items string, keep []string) Op {
+		o := op(id, u, paged, keep)
+		o.List = &List{Items: items, Kind: KindOther, Next: &Pages{Param: "page_token", Field: "nextPageToken"}, MaxPages: 10}
+		return o
+	}
+	return []Op{
+		list("gcp.buckets", gcpBucketsURL, "items", []string{"name", "iamConfiguration.publicAccessPrevention", "versioning", "acl.entity"}),
+		op("gcp.bucket_iam", gcpBucketIAMURL, []Param{{Name: "project", Type: GCPProject}, {Name: "bucket", Type: GCPBucket}}, []string{"bindings.role", "bindings.members"}),
+		list("gcp.logging_sinks", gcpSinksURL, "sinks", []string{"name", "disabled", "filter", "exclusions.name", "exclusions.filter", "exclusions.disabled"}),
+		list("gcp.logging_exclusions", gcpExclusionsURL, "exclusions", []string{"name", "filter", "disabled"}),
+		op("gcp.org_policy_pap", gcpOrgPolicyPAPURL, []Param{{Name: "project", Type: GCPProject}}, []string{"spec.rules.enforce", "spec.rules.condition.presence_only"}),
+	}
+}
+
+// Step 4's reads through the gate (docs/spec/gcp-collector.md, "Reads and
+// projections", "Admission of parameters"): only declared GETs to the
+// storage, logging and organization policy hosts, for projects the walk
+// returned; a bucket's policy only for a bucket its project's current list
+// returned; a bucket's labels and a sink's destination and writer identity
+// dropped; a seeded secret in a kept filter redacted.
+func TestGCPStorageAndLoggingReadsAreAdmittedAndProjected(t *testing.T) {
+	w, f := newGCPWorld(t, gcpOrgAsset)
+	w.ops = append(w.ops, gcpStorageTestOps()...)
+	w.scope.excluded = map[string]string{"cloud:gcp:example-secret": "exclude[0]"}
+	for i, host := range []string{"storage.googleapis.com", "logging.googleapis.com", "orgpolicy.googleapis.com"} {
+		cert := w.leaf([]string{host}, time.Now().Add(time.Hour), false)
+		w.serve(host, fmt.Sprintf("142.250.0.%d", 30+i), 443, &cert, f.api.reply)
+	}
+	wsAuthorized(t, w)
+	second := false
+	f.reply = func(r *http.Request) (int, string) {
+		switch r.URL.Path {
+		case "/storage/v1/b":
+			if r.URL.Query().Get("project") == "example-dev" {
+				return 200, `{"items":[{"name":"dev-only"}]}`
+			}
+			if second {
+				return 200, `{"items":[{"name":"other"}]}`
+			}
+			return 200, `{"items":[{"name":"exports","labels":{"x":"` + gcpCanary + `"},"iamConfiguration":{"publicAccessPrevention":"inherited"},"versioning":"x","acl":[{"entity":"allUsers","email":"` + gcpCanary + `"}]}]}`
+		case "/storage/v1/b/exports/iam":
+			return 200, `{"etag":"` + gcpCanary + `","bindings":[{"role":"roles/storage.objectViewer","members":["allUsers"]}]}`
+		case "/v2/projects/example-prod/sinks":
+			return 200, `{"sinks":[{"name":"_Default","destination":"storage.googleapis.com/` + gcpCanary + `","writerIdentity":"serviceAccount:` + gcpCanary + `","filter":"LOG_ID(\"stdout\")",` +
+				`"exclusions":[{"name":"drop","filter":"labels.k=\"` + gcpPolicySecret + `\"","description":"` + gcpCanary + `"}]}]}`
+		case "/v2/projects/example-prod/exclusions":
+			return 200, `{"exclusions":[{"name":"e","filter":"LOG_ID(\"x\")","description":"` + gcpCanary + `"}]}`
+		case "/v2/projects/example-prod/policies/storage.publicAccessPrevention:getEffectivePolicy":
+			return 200, `{"name":"x","etag":"` + gcpCanary + `","spec":{"rules":[{"enforce":true,"condition":{"title":"` + gcpCanary + `"}}]}}`
+		}
+		return gcpOrgReply(r)
+	}
+	g := w.gate()
+	if res := gcpSend(g, "gcp.root_organization", gcpOrgAsset, nil); !res.OK() {
+		t.Fatalf("bind: %+v", res)
+	}
+	gcpWalk(t, g, "gcp.projects", "organizations/123456789012")
+	gcpWalk(t, g, "gcp.folders", "organizations/123456789012")
+	gcpWalk(t, g, "gcp.projects", "folders/77")
+	gcpWalk(t, g, "gcp.folders", "folders/77")
+	prod := map[string]string{"project": "example-prod"}
+	// A bucket before any bucket list: refused, never sent.
+	before := len(f.apiPaths())
+	if res := gcpSend(g, "gcp.bucket_iam", gcpOrgAsset, map[string]string{"project": "example-prod", "bucket": "exports"}); res.Decision != "refused:tenant_binding" || res.Reason != "unavailable:refused_by_gate" || res.Sent {
+		t.Fatalf("%+v", res)
+	}
+	// An excluded or unwalked project: never sent, each by its own rule.
+	for p, want := range map[string][2]string{"example-secret": {"refused:excluded", "excluded_by_operator"}, "elsewhere": {"refused:tenant_binding", "unavailable:refused_by_gate"}} {
+		for _, op := range []string{"gcp.buckets", "gcp.logging_sinks", "gcp.org_policy_pap"} {
+			if res := gcpSend(g, op, gcpOrgAsset, map[string]string{"project": p}); res.Decision != want[0] || res.Reason != want[1] || res.Sent {
+				t.Fatalf("%s %s: %+v", op, p, res)
+			}
+		}
+	}
+	if len(f.apiPaths()) != before {
+		t.Fatal(f.apiPaths()[before:])
+	}
+	buckets := gcpSend(g, "gcp.buckets", gcpOrgAsset, prod)
+	if !buckets.OK() {
+		t.Fatalf("%+v", buckets)
+	}
+	// versioning is kept whole: a value of another shape reaches the
+	// reader, which leaves it unknown, rather than being read as absent.
+	if string(buckets.Response.Body) != `[{"acl":[{"entity":"allUsers"}],"iamConfiguration":{"publicAccessPrevention":"inherited"},"name":"exports","versioning":"x"}]` {
+		t.Fatalf("%+v %s", buckets, buckets.Response.Body)
+	}
+	// A bucket the list returned is admitted; one in another project's
+	// name, or one it did not return, is not.
+	iam := gcpSend(g, "gcp.bucket_iam", gcpOrgAsset, map[string]string{"project": "example-prod", "bucket": "exports"})
+	if !iam.OK() || string(iam.Response.Body) != `{"bindings":[{"members":["allUsers"],"role":"roles/storage.objectViewer"}]}` {
+		t.Fatalf("%+v %s", iam, iam.Response.Body)
+	}
+	// example-dev's own list returned dev-only, not exports: a bucket is
+	// admitted only from its own project's list.
+	if res := gcpSend(g, "gcp.buckets", gcpOrgAsset, map[string]string{"project": "example-dev"}); !res.OK() || string(res.Response.Body) != `[{"name":"dev-only"}]` {
+		t.Fatalf("%+v", res)
+	}
+	before = len(f.apiPaths())
+	for _, tc := range []struct {
+		params           map[string]string
+		decision, reason string
+	}{
+		{map[string]string{"project": "example-dev", "bucket": "exports"}, "refused:tenant_binding", "unavailable:refused_by_gate"},
+		{map[string]string{"project": "example-prod", "bucket": "other"}, "refused:tenant_binding", "unavailable:refused_by_gate"},
+		{map[string]string{"project": "example-prod", "bucket": "Not_A-Bucket"}, "refused:bind", "unavailable:refused_by_gate"},
+	} {
+		if res := gcpSend(g, "gcp.bucket_iam", gcpOrgAsset, tc.params); res.Decision != tc.decision || res.Reason != tc.reason || res.Sent {
+			t.Fatalf("%v: %+v", tc.params, res)
+		}
+	}
+	// A new first page replaces the admitted set.
+	second = true
+	if res := gcpSend(g, "gcp.buckets", gcpOrgAsset, prod); !res.OK() {
+		t.Fatalf("%+v", res)
+	}
+	if res := gcpSend(g, "gcp.bucket_iam", gcpOrgAsset, map[string]string{"project": "example-prod", "bucket": "exports"}); res.Decision != "refused:tenant_binding" || res.Reason != "unavailable:refused_by_gate" || res.Sent {
+		t.Fatalf("%+v", res)
+	}
+	if got := f.apiPaths()[before:]; len(got) != 1 || !strings.HasPrefix(got[0], "/storage/v1/b?") {
+		t.Fatal(got)
+	}
+	sinks := gcpSend(g, "gcp.logging_sinks", gcpOrgAsset, prod)
+	body := string(sinks.Response.Body)
+	if !sinks.OK() || !strings.Contains(body, `"name":"_Default"`) || !strings.Contains(body, `LOG_ID(\"stdout\")`) || !strings.Contains(body, "[REDACTED:") {
+		t.Fatalf("%+v %s", sinks, body)
+	}
+	excl := gcpSend(g, "gcp.logging_exclusions", gcpOrgAsset, prod)
+	if !excl.OK() || string(excl.Response.Body) != `[{"filter":"LOG_ID(\"x\")","name":"e"}]` {
+		t.Fatalf("%+v %s", excl, excl.Response.Body)
+	}
+	pap := gcpSend(g, "gcp.org_policy_pap", gcpOrgAsset, prod)
+	// A rule's condition reaches the reader as {}: its presence, none of
+	// its text.
+	if !pap.OK() || string(pap.Response.Body) != `{"spec":{"rules":[{"condition":{},"enforce":true}]}}` {
+		t.Fatalf("%+v %s", pap, pap.Response.Body)
+	}
+	seen := w.audit.String() + gcpSeen(buckets) + gcpSeen(iam) + gcpSeen(sinks) + gcpSeen(excl) + gcpSeen(pap)
+	for _, s := range []string{gcpCanary, gcpPolicySecret} {
+		if strings.Contains(seen, s) {
+			t.Fatalf("leaked %.20q", s)
+		}
+	}
+	for _, p := range f.apiPaths() {
+		if strings.Contains(p, "example-secret") || strings.Contains(p, "elsewhere") {
+			t.Fatalf("sent %s", p)
+		}
 	}
 	if posts := f.postsSent(); len(posts) != 0 {
 		t.Fatalf("posted %v", posts)

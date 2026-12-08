@@ -18,17 +18,27 @@ import (
 // a lower bound and no rule disproves from it.
 
 // TiersVersion versions the project tier table and the within-tier order.
-const TiersVersion = "gcp-project-tiers:2026-12-08"
+const TiersVersion = "gcp-project-tiers:2026-12-08.2"
 
 type tier struct{ basis, source string }
 
-// tiers are the table, 1 to 3; the lowest tier wins.
+// tiers are the table, 1 to 4; the lowest tier wins. The data.backups
+// tier holds the projects whose buckets data.backups[].resource names
+// (docs/spec/gcp-collector.md, "Limits").
 var tiers = []tier{
 	{},
 	{"named in data.matters_most", "data.matters_most"},
+	{"holding the backups data.backups names", "data.backups"},
 	{"declared assets", "assets"},
 	{"the rest, by project id", ""},
 }
+
+const (
+	tierMatters = 1 + iota
+	tierBackups
+	tierDeclared
+	tierRest
+)
 
 // SelectedProject is one project in Plan's order.
 type SelectedProject struct {
@@ -68,7 +78,7 @@ func Select(e Evidence, asset string, c Context) ProjectSelection {
 			sel.Inactive = []string{b.Project}
 			return sel
 		}
-		sel.Order = append(sel.Order, SelectedProject{ID: b.Project, Number: b.Number, Parent: b.Parent, Tier: 2, Basis: tiers[2].basis})
+		sel.Order = append(sel.Order, SelectedProject{ID: b.Project, Number: b.Number, Parent: b.Parent, Tier: tierDeclared, Basis: tiers[tierDeclared].basis})
 		return sel
 	}
 	sel.InScopeAtLeast = !e.Projects.Complete
@@ -78,12 +88,14 @@ func Select(e Evidence, asset string, c Context) ProjectSelection {
 			continue
 		}
 		sel.InScope++
-		t := 3
+		t := tierRest
 		switch {
 		case slices.Contains(c.MattersMost, p.ID):
-			t = 1
+			t = tierMatters
+		case slices.ContainsFunc(c.BackupResources, func(b BackupResource) bool { return b.Project == p.ID }):
+			t = tierBackups
 		case c.Declared[p.ID] != "":
-			t = 2
+			t = tierDeclared
 		}
 		kind, _, _ := strings.Cut(p.Parent, "s/")
 		sel.Order = append(sel.Order, SelectedProject{ID: p.ID, Number: p.Number, Parent: kind, Tier: t, Basis: tiers[t].basis})
@@ -115,8 +127,8 @@ func tierCounts(order []SelectedProject, n int) []finding.SelectionTier {
 
 // Checked is what Check read of a root: the organization's and its
 // folders' policies, and each selected project's policy, service accounts,
-// keys, firewall rules, instances, forwarding rules and Cloud SQL
-// instances, in Plan's order.
+// keys, buckets and their policies, firewall rules, instances, forwarding
+// rules, Cloud SQL instances, log sinks and exclusions, in Plan's order.
 type Checked struct {
 	Organization *PolicyRead   `json:"organization,omitempty"`
 	Folders      []PolicyRead  `json:"folders,omitempty"`
@@ -144,7 +156,14 @@ func (c *Checked) reads() []Read {
 		for _, k := range p.Keys {
 			out = append(out, k.Read)
 		}
-		out = slices.Concat(out, p.Firewalls.Reads, p.Instances.Reads, p.ForwardingRules.Reads, p.SQL.Reads)
+		out = append(out, p.Buckets.Reads...)
+		for _, bp := range p.BucketPolicies {
+			out = append(out, bp.Policy.Read)
+		}
+		out = slices.Concat(out, p.Firewalls.Reads, p.Instances.Reads, p.ForwardingRules.Reads, p.SQL.Reads, p.Sinks.Reads, p.Exclusions.Reads)
+		if p.PAP != nil {
+			out = append(out, p.PAP.Read)
+		}
 	}
 	return out
 }
@@ -164,6 +183,15 @@ type ProjectRead struct {
 	Instances       ListRead[Instance]       `json:"instances"`
 	ForwardingRules ListRead[ForwardingRule] `json:"forwarding_rules"`
 	SQL             ListRead[SQLInstance]    `json:"sql_instances"`
+	// The storage and logging reads of step 4: the buckets and each one's
+	// policy, the log sinks and exclusions, and the effective public
+	// access prevention, read only for a project with an organization
+	// parent that holds a bucket not enforcing it on its own.
+	Buckets        ListRead[Bucket]    `json:"buckets"`
+	BucketPolicies []BucketPolicy      `json:"bucket_policies,omitempty"`
+	Sinks          ListRead[Sink]      `json:"sinks"`
+	Exclusions     ListRead[Exclusion] `json:"exclusions"`
+	PAP            *EffectivePolicy    `json:"public_access_prevention,omitempty"`
 }
 
 // AccountsRead is a project's service account list.
@@ -190,7 +218,8 @@ func stop(r Read) bool {
 // CollectProjects is Check for one root: the organization's and its
 // folders' policies, then each selected project in Plan's order, each
 // project's policy, service accounts, keys, firewall rules, instances,
-// forwarding rules and Cloud SQL instances before the next project,
+// forwarding rules, Cloud SQL instances, buckets and their policies, and
+// log sinks and exclusions before the next project,
 // within what RequestBudget leaves after Recon. It gives no verdict.
 func CollectProjects(ctx context.Context, g Sender, t Target, e Evidence, sel ProjectSelection) Evidence {
 	c := &Checked{Projects: []ProjectRead{}}
@@ -242,7 +271,8 @@ func CollectProjects(ctx context.Context, g Sender, t Target, e Evidence, sel Pr
 			params["project"] = sp.ID
 		}
 		pr := ProjectRead{ID: sp.ID, Number: sp.Number, Parent: sp.Parent, Accounts: AccountsRead{Items: []ServiceAccount{}, Reads: []Read{}},
-			Firewalls: emptyList[Firewall](), Instances: emptyList[Instance](), ForwardingRules: emptyList[ForwardingRule](), SQL: emptyList[SQLInstance]()}
+			Firewalls: emptyList[Firewall](), Instances: emptyList[Instance](), ForwardingRules: emptyList[ForwardingRule](), SQL: emptyList[SQLInstance](),
+			Buckets: emptyList[Bucket](), Sinks: emptyList[Sink](), Exclusions: emptyList[Exclusion]()}
 		res, ok := send(gate.Request{Op: OpProjectIAM, Asset: t.Asset, Stage: t.Stage, Params: params})
 		if !ok {
 			break
@@ -285,6 +315,29 @@ func CollectProjects(ctx context.Context, g Sender, t Target, e Evidence, sel Pr
 		if org {
 			lp["project"] = sp.ID
 		}
+		// The buckets and each one's policy, before the network reads
+		// (docs/spec/gcp-collector.md, "Reads and projections").
+		if c.Cut == "" {
+			pr.Buckets = readList(OpBuckets, t, lp, send, c, decodeBucket)
+		}
+		for _, b := range pr.Buckets.Items {
+			if c.Cut != "" {
+				break
+			}
+			bp := map[string]string{"bucket": b.Name}
+			if org {
+				bp["project"] = sp.ID
+			}
+			res, ok := send(gate.Request{Op: OpBucketIAM, Asset: t.Asset, Stage: t.Stage, Params: bp, Exists: true})
+			if !ok {
+				break
+			}
+			pol := readPolicy("gcp:"+sp.ID+"/buckets/"+b.Name, readOf(OpBucketIAM, "", res), res)
+			pr.BucketPolicies = append(pr.BucketPolicies, BucketPolicy{Bucket: b.Name, Policy: pol})
+			if stop(pol.Read) {
+				c.Cut = pol.Read.Reason
+			}
+		}
 		if c.Cut == "" {
 			pr.Firewalls = readList(OpFirewalls, t, lp, send, c, decodeFirewall)
 		}
@@ -297,13 +350,36 @@ func CollectProjects(ctx context.Context, g Sender, t Target, e Evidence, sel Pr
 		if c.Cut == "" {
 			pr.SQL = readList(OpSQLInstances, t, lp, send, c, decodeSQLInstance)
 		}
+		if c.Cut == "" {
+			pr.Sinks = readList(OpLoggingSinks, t, lp, send, c, decodeSink)
+		}
+		if c.Cut == "" {
+			pr.Exclusions = readList(OpLoggingExclusions, t, lp, send, c, decodeExclusion)
+		}
+		// The optional organization policy read: only where a bucket
+		// inherits public access prevention from an organization.
+		if c.Cut == "" && (org || sp.Parent == "organization" || sp.Parent == "folder") &&
+			slices.ContainsFunc(pr.Buckets.Items, func(b Bucket) bool { return b.PAP != "enforced" }) {
+			if res, ok := send(gate.Request{Op: OpOrgPolicyPAP, Asset: t.Asset, Stage: t.Stage, Params: lp, Exists: true}); ok {
+				read := readOf(OpOrgPolicyPAP, "", res)
+				var body []byte
+				if res.Response != nil {
+					body = res.Response.Body
+				}
+				ep := readEffective(read, body)
+				pr.PAP = &ep
+				if stop(read) {
+					c.Cut = read.Reason
+				}
+			}
+		}
 		c.Projects = append(c.Projects, pr)
 		if c.Cut == "" {
 			read++
 		}
 	}
 	c.Selection = finding.Selection{Kind: "projects", Unit: "projects", Tiers: tierCounts(sel.Order, min(read, len(sel.Order))),
-		Fallback: tiers[3].basis, Read: read, InScope: sel.InScope, InScopeAtLeast: sel.InScopeAtLeast,
+		Fallback: tiers[tierRest].basis, Read: read, InScope: sel.InScope, InScopeAtLeast: sel.InScopeAtLeast,
 		Spent: RequestBudget - budget.left, Budget: RequestBudget}
 	return e
 }

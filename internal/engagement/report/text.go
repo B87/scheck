@@ -905,6 +905,9 @@ func (t *text) reasonText(rd ReasonDetail) string {
 			"external_load_balancer":        "an external load balancer may forward the port to instances that have no external address; its backends are not read",
 			"hierarchical_firewall":         "organization, folder and network firewall policies, which can allow or deny traffic before or after a VPC rule, are not read in this version",
 			"destination_ranges":            "a firewall rule applies only to some destination addresses, and which instance holds which address is not read in this version",
+			"public_access_prevention":      "whether the organization policy enforces public access prevention on the bucket's project was not read or not recognized; reading it needs roles/orgpolicy.policyViewer",
+			"object_acls":                   "single objects in a bucket without uniform bucket-level access may be public through their own ACLs, which are not read in this version",
+			"filter_not_recognized":         "a log filter is written in a form scheck does not read, so whether it drops or keeps audit logs was not decided",
 			"quota_project":                 "Google refused to charge the reads to a quota project; use a service account credential, see the notes",
 			"project_inactive":              "the project is not active, so it was not read",
 			"token_scope":                   "the credential's token does not cover the API this read needs",
@@ -989,7 +992,8 @@ func planReason(reason string) bool {
 	case "unavailable":
 		return slices.Contains([]string{"workspace_evidence", "needs_service_account", "credential_exchange", "mailbox_credential", "mailbox_unavailable", "mailbox_inactive", "mailbox_authorization_missing", "mailbox_authorization_expired", "forwarding_subdomain", "oauth_unclassified", "api_disabled",
 			"gcp_evidence", "gcp_inventory", "iam_condition", "group_members", "inherited_policy_not_read", "admins_not_declared", "people_not_declared",
-			"instance_status", "shared_vpc_host", "external_load_balancer", "hierarchical_firewall", "destination_ranges"}, arg)
+			"instance_status", "shared_vpc_host", "external_load_balancer", "hierarchical_firewall", "destination_ranges",
+			"public_access_prevention", "object_acls", "filter_not_recognized"}, arg)
 	}
 	return false
 }

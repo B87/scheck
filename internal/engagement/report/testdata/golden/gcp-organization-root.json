@@ -3,6 +3,17 @@
   "assessments": [
     {
       "asset": "cloud:gcp:example-prod",
+      "complete": false,
+      "id": "gcp.audit_logs_excluded",
+      "instances": 0,
+      "reads": [
+        "request:g21k"
+      ],
+      "reason": "unavailable:gcp_evidence",
+      "status": "not_assessed"
+    },
+    {
+      "asset": "cloud:gcp:example-prod",
       "complete": true,
       "id": "gcp.firewall_admin_port_open",
       "instances": 0,
@@ -60,6 +71,33 @@
         "request:g000012"
       ],
       "status": "not_matched"
+    },
+    {
+      "asset": "cloud:gcp:organizations/123456789012",
+      "complete": false,
+      "id": "gcp.audit_exempted_member",
+      "instances": 0,
+      "reads": [
+        "request:g000010",
+        "request:g000011",
+        "request:g000012",
+        "request:g000013",
+        "request:g000014"
+      ],
+      "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy",
+      "status": "not_assessed"
+    },
+    {
+      "asset": "cloud:gcp:organizations/123456789012",
+      "complete": false,
+      "id": "gcp.audit_logs_excluded",
+      "instances": 0,
+      "reads": [
+        "request:g23k",
+        "request:g24k"
+      ],
+      "reason": "unavailable:gcp_evidence",
+      "status": "not_assessed"
     },
     {
       "asset": "cloud:gcp:organizations/123456789012",
@@ -204,7 +242,7 @@
     {
       "bound_id": null,
       "collector": "gcp",
-      "detail": "GCP inventory, IAM policies, service accounts and keys, firewall rules, instances and Cloud SQL instances read; notes and coverage show any unresolved evidence.",
+      "detail": "GCP inventory, IAM policies, service accounts and keys, buckets, firewall rules, instances, Cloud SQL instances and log settings read; notes and coverage show any unresolved evidence.",
       "id": "cloud:gcp:organizations/123456789012",
       "kind": "cloud",
       "name": "org",
@@ -422,10 +460,6 @@
       "mark": "partial",
       "not_judged": [
         {
-          "id": "cloud.public_storage",
-          "text": "storage buckets and disk snapshots anyone can read"
-        },
-        {
           "id": "cloud.org_policies",
           "text": "organization-wide guardrails (organization policies)"
         }
@@ -443,12 +477,16 @@
       ],
       "reasons": [
         {
-          "detail": "Access granted to anyone on the project, folder or organization; Administrator roles held by service accounts, including the default ones",
+          "detail": "Storage buckets, and access granted to anyone on the project, folder or organization; Administrator roles held by service accounts, including the default ones",
           "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy"
         },
         {
           "detail": "Network firewall rules open to the whole internet",
           "reason": "unavailable:hierarchical_firewall"
+        },
+        {
+          "detail": "GCP disk snapshots and images anyone can read remains unassessed",
+          "reason": "no_rule"
         },
         {
           "detail": "gone",
@@ -459,21 +497,22 @@
         {
           "asset": "cloud:gcp:organizations/123456789012",
           "judged": [
-            "Access granted to anyone on the project, folder or organization"
+            "Storage buckets, and access granted to anyone on the project, folder or organization"
           ],
           "mark": "partial",
-          "name": "Access granted to anyone on the project, folder or organization",
+          "name": "Storage buckets, and access granted to anyone on the project, folder or organization",
           "reasons": [
             {
               "detail": "gcp:folders/7",
               "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy"
             },
             {
-              "detail": "Checked: the IAM policies of the organization and 3 projects. Not checked: the policies of single resources (buckets, datasets, disk images, secrets, Cloud Run services and the rest)",
+              "detail": "Checked: the IAM policies of the organization and 3 projects; and the IAM policy, ACLs and public access prevention of each bucket in 3 projects. Not checked: objects' own ACLs, disk snapshots and images, and the policies of other single resources (datasets, secrets, Cloud Run services and the rest)",
               "reason": "no_rule"
             }
           ],
           "rules": [
+            "gcp.bucket_public",
             "gcp.public_admin_binding",
             "gcp.public_binding"
           ]
@@ -555,10 +594,10 @@
         {
           "asset": "cloud:gcp:organizations/123456789012",
           "mark": "not_assessed",
-          "name": "Storage buckets",
+          "name": "Disk snapshots and images",
           "reasons": [
             {
-              "detail": "Buckets are not read in this version",
+              "detail": "Who can read disk snapshots and images is not read in this version",
               "reason": "no_rule"
             }
           ]
@@ -620,15 +659,16 @@
           "asset": "cloud:gcp:organizations/123456789012",
           "detail": "Google listed no Cloud SQL instance in 3 projects.",
           "mark": "not_applicable",
-          "name": "Backups of cloud databases",
+          "name": "Backups of cloud databases and declared backup buckets",
           "reasons": [
             {
-              "detail": "Checked: whether automated backups are on for each primary Cloud SQL instance in 3 projects, with point-in-time recovery and deletion protection in the excerpt. Not checked: backup buckets you declared (read in a later version), the data inside databases and buckets (scheck reads settings, never contents), and whether a backup restores",
+              "detail": "Checked: whether automated backups are on for each primary Cloud SQL instance in 3 projects, with point-in-time recovery and deletion protection in the excerpt. Also checked: versioning and retention on each bucket data.backups[].resource names in 3 projects. Not checked: the data inside databases and buckets (scheck reads settings, never contents), whether a backup restores, and buckets nobody declared as holding backups",
               "reason": "no_rule"
             }
           ],
           "rules": [
-            "gcp.sql_backups_disabled"
+            "gcp.sql_backups_disabled",
+            "gcp.backup_bucket_unprotected"
           ]
         }
       ]
@@ -790,6 +830,10 @@
     },
     {
       "area": "logging",
+      "assets_covered": [
+        "cloud:gcp:organizations/123456789012",
+        "cloud:gcp:example-prod"
+      ],
       "mark": "not_assessed",
       "not_judged": [
         {
@@ -799,10 +843,6 @@
         {
           "id": "logging.github_audit",
           "text": "GitHub audit log retention and streaming"
-        },
-        {
-          "id": "logging.cloud_audit",
-          "text": "cloud audit logs"
         },
         {
           "id": "logging.host_logs_offhost",
@@ -822,12 +862,42 @@
       ],
       "reasons": [
         {
-          "detail": "org: no GCP rule for this area is built in this version; prod: no GCP rule for this area is built in this version",
-          "reason": "no_rule"
+          "detail": "Cloud audit log configuration",
+          "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy"
+        },
+        {
+          "detail": "Cloud audit log configuration",
+          "reason": "unavailable:gcp_evidence"
         },
         {
           "detail": "gone",
           "reason": "unavailable:not_in_organization"
+        }
+      ],
+      "sub_items": [
+        {
+          "asset": "cloud:gcp:organizations/123456789012",
+          "mark": "not_assessed",
+          "name": "Cloud audit log configuration",
+          "reasons": [
+            {
+              "detail": "The policy of gcp:folders/7 was not read. 1 project excluded by your exclude entries was not read.",
+              "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy"
+            },
+            {
+              "detail": "sinks/_default in example-prod: The sink list of example-prod has no _Default sink.; sinks/_default in example-dev: The sink list of example-dev has no _Default sink.; sinks/_default in example-team: The sink list of example-team has no _Default sink.",
+              "reason": "unavailable:gcp_evidence"
+            },
+            {
+              "detail": "Checked: members exempted from audit logs in the IAM policies of the organization and 3 projects, and Data Access logs for projects holding buckets or Cloud SQL instances; the _Default sink and the log exclusions in 3 projects. Not checked: whether anyone is alerted on what the logs show, and how long logs are kept",
+              "reason": "no_rule"
+            }
+          ],
+          "rules": [
+            "gcp.audit_exempted_member",
+            "gcp.audit_logs_excluded",
+            "gcp.data_access_logs_off"
+          ]
         }
       ]
     },
@@ -904,6 +974,30 @@
         "host": "sqladmin.googleapis.com",
         "operator": "Google Cloud",
         "requests": 1,
+        "sent": [
+          "gcp:organizations/123456789012"
+        ],
+        "source": "gcp"
+      },
+      {
+        "credentials": [
+          "GOOGLE_APPLICATION_CREDENTIALS"
+        ],
+        "host": "storage.googleapis.com",
+        "operator": "Google Cloud",
+        "requests": 3,
+        "sent": [
+          "gcp:organizations/123456789012"
+        ],
+        "source": "gcp"
+      },
+      {
+        "credentials": [
+          "GOOGLE_APPLICATION_CREDENTIALS"
+        ],
+        "host": "logging.googleapis.com",
+        "operator": "Google Cloud",
+        "requests": 2,
         "sent": [
           "gcp:organizations/123456789012"
         ],
@@ -1185,7 +1279,7 @@
       "source": "cloud:gcp:organizations/123456789012"
     },
     {
-      "detail": "Organization hierarchy read: projects 3; folders 1; excluded by your exclude entries 1. Check reads the IAM policies of the organization, its folders and each project, and each project's service accounts and keys, firewall rules, instances, forwarding rules and Cloud SQL instances.",
+      "detail": "Organization hierarchy read: projects 3; folders 1; excluded by your exclude entries 1. Check reads the IAM policies of the organization, its folders and each project, and each project's service accounts and keys, firewall rules, instances, forwarding rules, Cloud SQL instances, storage buckets and their policies, and log sinks and exclusions.",
       "kind": "gcp_inventory",
       "source": "cloud:gcp:organizations/123456789012"
     },
@@ -1310,8 +1404,8 @@
     "more": 0,
     "rules": {
       "decided": 13,
-      "selected": 16,
-      "without_evidence": 3
+      "selected": 19,
+      "without_evidence": 6
     }
   }
 }

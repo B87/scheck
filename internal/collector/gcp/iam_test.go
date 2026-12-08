@@ -65,7 +65,16 @@ func (w *world) Send(_ context.Context, r gate.Request) gate.Result {
 		if body == "" {
 			body = "[]"
 		}
-	case OpFirewalls, OpInstances, OpForwardingRules, OpSQLInstances:
+	case OpBucketIAM:
+		key += " " + r.Params["bucket"]
+		body = w.policies["bucket "+r.Params["bucket"]]
+		if body == "" {
+			body = "{}"
+		}
+	case OpOrgPolicyPAP:
+		key += " " + project
+		body = w.lists[key]
+	case OpFirewalls, OpInstances, OpForwardingRules, OpSQLInstances, OpBuckets, OpLoggingSinks, OpLoggingExclusions:
 		// A list with a "<key> page2" entry is served in two pages.
 		key += " " + project
 		body = w.lists[key]
@@ -91,7 +100,7 @@ func (w *world) Send(_ context.Context, r gate.Request) gate.Result {
 		res.Response.Body = nil
 	}
 	switch r.Op {
-	case OpServiceAccounts, OpServiceAccountKeys, OpFirewalls, OpInstances, OpForwardingRules, OpSQLInstances:
+	case OpServiceAccounts, OpServiceAccountKeys, OpFirewalls, OpInstances, OpForwardingRules, OpSQLInstances, OpBuckets, OpLoggingSinks, OpLoggingExclusions:
 		res.Response.Population = &gate.Population{}
 		if p := w.pops[key]; p != nil {
 			res.Response.Population = p
@@ -438,7 +447,7 @@ func TestOrganizationLevelsAndBudget(t *testing.T) {
 	for _, p := range sel.Order {
 		order = append(order, fmt.Sprintf("%s:%d", p.ID, p.Tier))
 	}
-	if strings.Join(order, " ") != "b-dev:1 c-team:2 a-prod:3" {
+	if strings.Join(order, " ") != "b-dev:1 c-team:3 a-prod:4" {
 		t.Fatal(order)
 	}
 	got := CollectProjects(context.Background(), w, Target{Asset: "root", Stage: "check"}, e, sel)
@@ -457,9 +466,9 @@ func TestOrganizationLevelsAndBudget(t *testing.T) {
 	if got.PopulationIncomplete() || got.Outcome().Status != OutcomeComplete {
 		t.Fatal(got.Outcome())
 	}
-	// A budget that reaches only the first project: its policy, accounts
-	// and four network and database lists.
-	e.Walk = make([]Read, RequestBudget-8)
+	// A budget that reaches only the first project: its policy, accounts,
+	// bucket list, four network and database lists and two logging lists.
+	e.Walk = make([]Read, RequestBudget-11)
 	for i := range e.Walk {
 		e.Walk[i].Sent = true
 	}
@@ -501,7 +510,7 @@ func TestEveryGCPRuleHasOneCoverageGroup(t *testing.T) {
 					n++
 				}
 				switch g.Name {
-				case "Long-lived service account keys and their age", "Databases with a public address or authorized networks open to anyone", "Backups of cloud databases":
+				case "Long-lived service account keys and their age", "Databases with a public address or authorized networks open to anyone", "Backups of cloud databases and declared backup buckets":
 				case "Network firewall rules open to the whole internet":
 					if g.Gap == nil || g.Gap.Reason != reasonHierarchical {
 						t.Fatalf("%s: no hierarchical firewall gap", g.Name)
@@ -730,7 +739,7 @@ func TestCoverageCountsEachFamilysOwnReads(t *testing.T) {
 	off := &world{status: map[string]int{OpSQLInstances + " a": 403, OpSQLInstances + " b": 403},
 		reasons: map[string]string{OpSQLInstances + " a": "unavailable:api_disabled", OpSQLInstances + " b": "unavailable:api_disabled"}}
 	g := groups(checked(t, orgRoot("a", "b"), off, Context{}))
-	fw, db, bk := g["Network firewall rules open to the whole internet"], g["Databases with a public address or authorized networks open to anyone"], g["Backups of cloud databases"]
+	fw, db, bk := g["Network firewall rules open to the whole internet"], g["Databases with a public address or authorized networks open to anyone"], g["Backups of cloud databases and declared backup buckets"]
 	if !strings.HasPrefix(fw.Limit, "Checked: the VPC firewall rules in 2 projects ") {
 		t.Fatal(fw.Limit)
 	}

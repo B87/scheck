@@ -464,7 +464,8 @@ in [scope.md](scope.md#what-is-in-scope). A site's
 entry points are its `url` root or entry and every `intent.*.url` on it; there is no
 other list of URLs. Intent URLs are entry points but never first-party evidence.
 
-**Cloud resources** (0.0.3 G1, step 5; designed, not built). A resource in a cloud
+**Cloud resources** (0.0.3 G1: the locator and `data.backups[].resource`, kinds `buckets`
+and `sql`, built in step 4; the other keys, step 5, designed, not built). A resource in a cloud
 project is named by one canonical locator, `gcp:<project-id>/<kind>/<name>`, with the
 kinds `buckets`, `sql`, `firewalls`, `serviceAccounts`, `members`, `auditConfigs`, `sinks`
 and `exclusions` (for example `gcp:example-prod/buckets/example-backups`,

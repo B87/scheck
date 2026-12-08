@@ -2,6 +2,7 @@ package gcp
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/b87/scheck/internal/finding"
@@ -14,7 +15,7 @@ import (
 func (e Evidence) Coverage() []finding.CoveragePlan {
 	empty := finding.CoverageReason{Reason: reasonEvidence, Detail: "No outcome was recorded for this root"}
 	if e.Check == nil {
-		empty.Detail = "Check did not read this root's IAM policies, firewall rules or databases"
+		empty.Detail = "Check did not read this root's IAM policies, buckets, firewall rules, databases or log settings"
 	}
 	read := e.levelsRead()
 	var inherited *finding.CoverageReason
@@ -62,16 +63,43 @@ func (e Evidence) Coverage() []finding.CoveragePlan {
 	firewalls := group("Network firewall rules open to the whole internet", []string{IDFirewallAdminPortOpen, IDFirewallDBPortOpen},
 		fwChecked+". Not checked: whether anything listens on those ports, and load balancers beyond their forwarding rules",
 		&finding.CoverageReason{Reason: reasonHierarchical, Detail: "A deny or allow in an organization or folder firewall policy, or in a project's global or regional network firewall policy, can change what a VPC firewall rule lets through, and those policies are not read in this version"})
-	backups := group("Backups of cloud databases", []string{IDSQLBackupsDisabled},
-		sqlChecked("whether automated backups are on for each primary Cloud SQL instance", ", with point-in-time recovery and deletion protection in the excerpt")+". Not checked: backup buckets you declared (read in a later version), the data inside databases and buckets (scheck reads settings, never contents), and whether a backup restores", nil)
+	bucketRead, bucketWhere := e.projectsRead(func(p ProjectRead) bool { return p.Buckets.Read() })
+	backupsChecked := sqlChecked("whether automated backups are on for each primary Cloud SQL instance", ", with point-in-time recovery and deletion protection in the excerpt")
+	if bucketRead > 0 {
+		backupsChecked += ". Also checked: versioning and retention on each bucket data.backups[].resource names in " + bucketWhere
+	} else {
+		backupsChecked += ". Declared backup buckets: nothing checked, since no bucket list was answered"
+	}
+	backups := group("Backups of cloud databases and declared backup buckets", []string{IDSQLBackupsDisabled, IDBackupBucketUnprotected},
+		backupsChecked+". Not checked: the data inside databases and buckets (scheck reads settings, never contents), whether a backup restores, and buckets nobody declared as holding backups", nil)
 	backups.Always, backups.Absent = e.Check == nil, noSQL
+	bucketsChecked := "no bucket list was answered"
+	if bucketRead > 0 {
+		bucketsChecked = "the IAM policy, ACLs and public access prevention of each bucket in " + bucketWhere
+	}
+	// A bucket without uniform bucket-level access may hold objects made
+	// public by their own ACLs, which are not read (a standing gap); a
+	// project root's inherited gap names more, so it is the one kept.
+	public := inherited
+	if public == nil && e.Check != nil && slices.ContainsFunc(e.Check.Projects, func(p ProjectRead) bool {
+		return slices.ContainsFunc(p.Buckets.Items, func(b Bucket) bool { return b.Uniform == nil || !*b.Uniform })
+	}) {
+		public = &finding.CoverageReason{Reason: reasonObjectACLs, Detail: "Single objects in buckets without uniform bucket-level access may be public through object ACLs, which are not read"}
+	}
+	logRead, logWhere := e.projectsRead(func(p ProjectRead) bool { return p.Sinks.Read() || p.Exclusions.Read() })
+	logChecked := "Checked: members exempted from audit logs in the IAM policies of " + read + ", and Data Access logs for projects holding buckets or Cloud SQL instances"
+	if logRead > 0 {
+		logChecked += "; the _Default sink and the log exclusions in " + logWhere
+	}
+	audit := group("Cloud audit log configuration", []string{IDAuditExemptedMember, IDAuditLogsExcluded, IDDataAccessLogsOff},
+		logChecked+". Not checked: whether anyone is alerted on what the logs show, and how long logs are kept", inherited)
 	incomplete := finding.CoverageReason{Reason: "unavailable:gcp_inventory", Detail: "Not every project of the root was read"}
 	cloud := finding.CoveragePlan{
 		Area:  finding.AreaCloud,
 		Label: "GCP",
 		Groups: []finding.CoverageGroup{
-			group("Access granted to anyone on the project, folder or organization", []string{IDPublicAdminBinding, IDPublicBinding},
-				"Checked: the IAM policies of "+read+". Not checked: the policies of single resources (buckets, datasets, disk images, secrets, Cloud Run services and the rest)", inherited),
+			group("Storage buckets, and access granted to anyone on the project, folder or organization", []string{IDBucketPublic, IDPublicAdminBinding, IDPublicBinding},
+				"Checked: the IAM policies of "+read+"; and "+bucketsChecked+". Not checked: objects' own ACLs, disk snapshots and images, and the policies of other single resources (datasets, secrets, Cloud Run services and the rest)", public),
 			group("Administrator roles held by service accounts, including the default ones", []string{IDSAOwner, IDSAEditor},
 				"Checked: Owner and Editor granted to service accounts on "+read+"; Google's own service agents are set aside. Not checked: who can act as a service account (Service Account User, Token Creator), and which VMs run as one", inherited),
 			keys,
@@ -79,10 +107,13 @@ func (e Evidence) Coverage() []finding.CoveragePlan {
 			firewalls,
 		},
 		Incomplete: incomplete,
+		// The buckets group judges cloud.public_storage's buckets; its disk
+		// snapshots and images are not read, and stay named as unread
+		// (docs/spec/gcp-collector.md, "As built in step 4").
 		Unread: []finding.CoverageUnread{
-			{Name: "Storage buckets", Detail: "Buckets are not read in this version", Unassessed: "storage buckets", Fixed: "cloud.public_storage"},
+			{Name: "Disk snapshots and images", Detail: "Who can read disk snapshots and images is not read in this version", Unassessed: "disk snapshots and images anyone can read"},
 		},
-		Builds: []string{"cloud.admin_people", "cloud.admin_service_accounts", "cloud.keys", "cloud.databases", "cloud.firewall"},
+		Builds: []string{"cloud.admin_people", "cloud.admin_service_accounts", "cloud.keys", "cloud.databases", "cloud.firewall", "cloud.public_storage"},
 	}
 	data := finding.CoveragePlan{
 		Area:       finding.AreaData,
@@ -101,7 +132,14 @@ func (e Evidence) Coverage() []finding.CoveragePlan {
 		},
 		Incomplete: incomplete,
 	}
-	return []finding.CoveragePlan{cloud, identity, data}
+	logging := finding.CoveragePlan{
+		Area:       finding.AreaLogging,
+		Label:      "GCP",
+		Groups:     []finding.CoverageGroup{audit},
+		Incomplete: incomplete,
+		Builds:     []string{"logging.cloud_audit"},
+	}
+	return []finding.CoveragePlan{cloud, identity, data, logging}
 }
 
 // projectsRead counts the projects whose list of one family was answered,
@@ -213,11 +251,11 @@ func (e Evidence) Outcome() Outcome {
 	}
 	c := e.Check
 	if c == nil {
-		return Outcome{Status: OutcomeComplete, Detail: "GCP inventory read; Check reads the IAM policies, service accounts and keys, firewall rules, instances and Cloud SQL instances."}
+		return Outcome{Status: OutcomeComplete, Detail: "GCP inventory read; Check reads the IAM policies, service accounts and keys, buckets, firewall rules, instances, Cloud SQL instances and log settings."}
 	}
 	switch c.Cut {
 	case "":
-		return Outcome{Status: OutcomeComplete, Detail: "GCP inventory, IAM policies, service accounts and keys, firewall rules, instances and Cloud SQL instances read; notes and coverage show any unresolved evidence."}
+		return Outcome{Status: OutcomeComplete, Detail: "GCP inventory, IAM policies, service accounts and keys, buckets, firewall rules, instances, Cloud SQL instances and log settings read; notes and coverage show any unresolved evidence."}
 	case "unavailable:bootstrap_required":
 		return Outcome{Status: OutcomeIncomplete, Reason: "limit_reached", Detail: "The Google Cloud access token expired before every GCP read was made; resume to read the rest."}
 	case "limit_reached":

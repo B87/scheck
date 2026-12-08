@@ -25,6 +25,8 @@ func gcpInput(assets ...AssetInput) Input {
 			{Source: "gcp", Operator: "Google Cloud", Host: "iam.googleapis.com", Requests: 3, Sent: []string{assets[0].ID}, Credentials: []string{"GOOGLE_APPLICATION_CREDENTIALS"}},
 			{Source: "gcp", Operator: "Google Cloud", Host: "compute.googleapis.com", Requests: 3, Sent: []string{assets[0].ID}, Credentials: []string{"GOOGLE_APPLICATION_CREDENTIALS"}},
 			{Source: "gcp", Operator: "Google Cloud", Host: "sqladmin.googleapis.com", Requests: 1, Sent: []string{assets[0].ID}, Credentials: []string{"GOOGLE_APPLICATION_CREDENTIALS"}},
+			{Source: "gcp", Operator: "Google Cloud", Host: "storage.googleapis.com", Requests: 3, Sent: []string{assets[0].ID}, Credentials: []string{"GOOGLE_APPLICATION_CREDENTIALS"}},
+			{Source: "gcp", Operator: "Google Cloud", Host: "logging.googleapis.com", Requests: 2, Sent: []string{assets[0].ID}, Credentials: []string{"GOOGLE_APPLICATION_CREDENTIALS"}},
 			{Source: "google", Operator: "Google", Host: "oauth2.googleapis.com", Requests: 1, Sent: []string{assets[0].ID}, Credentials: []string{"GOOGLE_APPLICATION_CREDENTIALS"}}}}}
 }
 
@@ -44,7 +46,16 @@ func gcpLists(p *gcp.ProjectRead, id string, fws []gcp.Firewall, vms []gcp.Insta
 	p.Instances = gcp.ListRead[gcp.Instance]{Items: vms, Complete: true, Reads: []gcp.Read{gcpRead(id + "i")}}
 	p.ForwardingRules = gcp.ListRead[gcp.ForwardingRule]{Items: []gcp.ForwardingRule{}, Complete: true, Reads: []gcp.Read{gcpRead(id + "r")}}
 	p.SQL = gcp.ListRead[gcp.SQLInstance]{Items: sql, Complete: true, Reads: []gcp.Read{gcpRead(id + "s")}}
+	// Step 4's lists, empty and whole unless a root sets them.
+	p.Buckets = gcp.ListRead[gcp.Bucket]{Items: []gcp.Bucket{}, Complete: true, Reads: []gcp.Read{gcpRead(id + "b")}}
+	p.Sinks = gcp.ListRead[gcp.Sink]{Items: []gcp.Sink{}, Complete: true, Reads: []gcp.Read{gcpRead(id + "k")}}
+	p.Exclusions = gcp.ListRead[gcp.Exclusion]{Items: []gcp.Exclusion{}, Complete: true, Reads: []gcp.Read{gcpRead(id + "x")}}
 }
+
+// gcpDefaultFilter is the _Default sink's filter as Google creates it.
+const gcpDefaultFilter = `NOT LOG_ID("cloudaudit.googleapis.com/activity") AND NOT LOG_ID("externalaudit.googleapis.com/activity") AND ` +
+	`NOT LOG_ID("cloudaudit.googleapis.com/system_event") AND NOT LOG_ID("externalaudit.googleapis.com/system_event") AND ` +
+	`NOT LOG_ID("cloudaudit.googleapis.com/access_transparency") AND NOT LOG_ID("externalaudit.googleapis.com/access_transparency")`
 
 func gcpWith(a *AssetInput, e gcp.Evidence, c gcp.Context) {
 	a.Judged = gcp.Judge(e, a.ID, c)
@@ -62,11 +73,11 @@ func gcpWith(a *AssetInput, e gcp.Evidence, c gcp.Context) {
 func gcpProjectRoot(*testing.T) Input {
 	const asset = "cloud:gcp:example-prod"
 	a := AssetInput{Name: "prod", ID: asset, Kind: "cloud", Root: true, Status: "collected", Collector: "gcp", Label: "GCP", InventoryRead: true,
-		Detail:           "GCP inventory, IAM policies, service accounts and keys, firewall rules, instances and Cloud SQL instances read; notes and coverage show any unresolved evidence.",
+		Detail:           "GCP inventory, IAM policies, service accounts and keys, buckets, firewall rules, instances, Cloud SQL instances and log settings read; notes and coverage show any unresolved evidence.",
 		NetworkPrincipal: &Principal{Identity: "service account scheck@example-sec.iam.gserviceaccount.com", Scopes: []string{"https://www.googleapis.com/auth/cloud-platform"}, ScopesSource: "provider"},
 		InventoryNotes: []Note{
 			{Kind: "gcp_inventory", Source: asset, Detail: "Read as service account scheck@example-sec.iam.gserviceaccount.com. Google returned the token's scopes as https://www.googleapis.com/auth/cloud-platform; effective permissions were not tested."},
-			{Kind: "gcp_inventory", Source: asset, Detail: "Project bound; Check reads its IAM policy, service accounts and keys, firewall rules, instances, forwarding rules and Cloud SQL instances."},
+			{Kind: "gcp_inventory", Source: asset, Detail: "Project bound; Check reads its IAM policy, service accounts and keys, firewall rules, instances, forwarding rules, Cloud SQL instances, storage buckets and their policies, and log sinks and exclusions."},
 		}}
 	const deploy, compute = "deploy@example-prod.iam.gserviceaccount.com", "111-compute@developer.gserviceaccount.com"
 	e := gcp.Evidence{Binding: gcp.Binding{Project: "example-prod", Number: "111", Parent: "none", State: "ACTIVE", Read: gcpRead("g000001")},
@@ -98,7 +109,24 @@ func gcpProjectRoot(*testing.T) Input {
 			Accounts: []gcp.VMAccount{{Email: compute, Scopes: []string{"https://www.googleapis.com/auth/cloud-platform"}}}}},
 		[]gcp.SQLInstance{{Name: "main", Type: "CLOUD_SQL_INSTANCE", HasIPConfig: true, IPv4: &on, HasNetworks: true, Networks: []string{"0.0.0.0/0"}, SSLMode: "ENCRYPTED_ONLY",
 			HasBackup: true, Backups: &off, PITR: &off, DeletionProtection: &off}})
-	gcpWith(&a, e, gcp.Context{People: []gcp.Person{{Handle: "alice", Addresses: []string{"alice@example.com"}, Kind: "employee"}}})
+	// A bucket readable by anyone, a declared backup bucket that keeps
+	// versions, and an exclusion on the _Default sink that drops Data
+	// Access audit logs.
+	p := &e.Check.Projects[0]
+	p.Buckets.Items = []gcp.Bucket{
+		{Name: "example-exports", Uniform: &on, PAP: "inherited", Versioning: &off, ACLKnown: true},
+		{Name: "example-backups", Uniform: &on, PAP: "enforced", Versioning: &on, ACLKnown: true},
+	}
+	p.BucketPolicies = []gcp.BucketPolicy{
+		{Bucket: "example-exports", Policy: gcpPolicy("gcp:example-prod/buckets/example-exports", "g000020", gcp.IAMBinding{Role: "roles/storage.objectViewer", Members: []string{"allUsers"}})},
+		{Bucket: "example-backups", Policy: gcpPolicy("gcp:example-prod/buckets/example-backups", "g000021")},
+	}
+	p.Sinks.Items = []gcp.Sink{
+		{Name: "_Required", Disabled: &off, HasFilter: true, Filter: `LOG_ID("cloudaudit.googleapis.com/activity") OR LOG_ID("externalaudit.googleapis.com/activity")`},
+		{Name: "_Default", Disabled: &off, HasFilter: true, Filter: gcpDefaultFilter,
+			Exclusions: []gcp.Exclusion{{Name: "drop-reads", Filter: `LOG_ID("cloudaudit.googleapis.com/data_access")`, Disabled: &off}}},
+	}
+	gcpWith(&a, e, gcp.Context{BackupResources: []gcp.BackupResource{{Project: "example-prod", Kind: "buckets", Name: "example-backups"}}, People: []gcp.Person{{Handle: "alice", Addresses: []string{"alice@example.com"}, Kind: "employee"}}})
 	return graded(gcpInput(a))
 }
 
@@ -108,11 +136,11 @@ func gcpProjectRoot(*testing.T) Input {
 func gcpOrganizationRoot(*testing.T) Input {
 	const org = "cloud:gcp:organizations/123456789012"
 	a := AssetInput{Name: "org", ID: org, Kind: "cloud", Root: true, Status: "collected", Collector: "gcp", Label: "GCP", InventoryRead: true,
-		Detail:           "GCP inventory, IAM policies, service accounts and keys, firewall rules, instances and Cloud SQL instances read; notes and coverage show any unresolved evidence.",
+		Detail:           "GCP inventory, IAM policies, service accounts and keys, buckets, firewall rules, instances, Cloud SQL instances and log settings read; notes and coverage show any unresolved evidence.",
 		NetworkPrincipal: &Principal{Identity: "a user credential (application default credentials)", ScopesSource: "unknown"},
 		InventoryNotes: []Note{
 			{Kind: "gcp_inventory", Source: org, Detail: "Read as a user credential (application default credentials). Returned credential permissions are unknown; effective permissions were not tested."},
-			{Kind: "gcp_inventory", Source: org, Detail: "Organization hierarchy read: projects 3; folders 1; excluded by your exclude entries 1. Check reads the IAM policies of the organization, its folders and each project, and each project's service accounts and keys, firewall rules, instances, forwarding rules and Cloud SQL instances."},
+			{Kind: "gcp_inventory", Source: org, Detail: "Organization hierarchy read: projects 3; folders 1; excluded by your exclude entries 1. Check reads the IAM policies of the organization, its folders and each project, and each project's service accounts and keys, firewall rules, instances, forwarding rules, Cloud SQL instances, storage buckets and their policies, and log sinks and exclusions."},
 		}}
 	e := gcpOrgEvidence()
 	gcpWith(&a, e, gcp.Context{Declared: map[string]string{"example-prod": "cloud:gcp:example-prod"}})
@@ -250,13 +278,16 @@ func TestGCPJudgmentsReachTheReport(t *testing.T) {
 		"gcp.sql_backups_disabled gcp:example-prod/sql/main":                                                   "medium",
 		"gcp.sa_key_user_managed gcp:example-prod/serviceAccounts/deploy@example-prod.iam.gserviceaccount.com": "medium",
 		"identity.unattributed_admin bob.dev@gmail.com":                                                        "high",
+		"gcp.bucket_public gcp:example-prod/buckets/example-exports":                                           "high",
+		"gcp.audit_logs_excluded gcp:example-prod/sinks/_default/exclusions/drop-reads":                        "medium",
+		"gcp.data_access_logs_off gcp:example-prod":                                                            "low",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) || r.Exit.Code != 1 {
 		t.Fatalf("%v exit %d", got, r.Exit.Code)
 	}
 	cloud := row(t, r, string(finding.AreaCloud))
 	if cloud.Mark != "partial" || slices.ContainsFunc(cloud.NotJudged, func(i FixedItem) bool {
-		return i.ID == "cloud.admin_service_accounts" || i.ID == "cloud.keys" || i.ID == "cloud.databases" || i.ID == "cloud.firewall"
+		return i.ID == "cloud.admin_service_accounts" || i.ID == "cloud.keys" || i.ID == "cloud.databases" || i.ID == "cloud.firewall" || i.ID == "cloud.public_storage"
 	}) {
 		t.Fatalf("%+v", cloud)
 	}
@@ -266,12 +297,15 @@ func TestGCPJudgmentsReachTheReport(t *testing.T) {
 			t.Fatalf("%+v", si)
 		}
 	}
-	// Backups of Cloud SQL feed the data row; the backups item stays on its
-	// fixed list (declared backup buckets are not read yet).
+	// Backups of Cloud SQL and the declared backup bucket feed the data
+	// row; the backups item stays on its fixed list (what a backup holds
+	// and whether it restores are not read).
 	if rw := row(t, r, string(finding.AreaData)); rw.Mark != "partial" || !slices.ContainsFunc(rw.NotJudged, func(i FixedItem) bool { return i.ID == "data.backups" }) {
 		t.Fatalf("data: %+v", rw)
 	}
-	if rw := row(t, r, string(finding.AreaLogging)); rw.Mark != "not_assessed" || !strings.Contains(rw.Reasons[0].Detail, "no GCP rule for this area is built") {
+	// The audit log rules feed the logging row: cloud audit logs leave its
+	// fixed list; the project has no parent, so nothing is inherited.
+	if rw := row(t, r, string(finding.AreaLogging)); rw.Mark == "not_assessed" || slices.ContainsFunc(rw.NotJudged, func(i FixedItem) bool { return i.ID == "logging.cloud_audit" }) {
 		t.Fatalf("logging: %+v", rw)
 	}
 	org := build(gcpOrganizationRoot(t))
@@ -362,5 +396,26 @@ func TestGCPNoCloudSQLInstanceIsSaid(t *testing.T) {
 	}
 	if strings.Count(b.String(), want) != 2 {
 		t.Fatal(b.String())
+	}
+}
+
+// A Workspace tenant beside a GCP root: only the GCP root's audit log plan
+// judges the logging row; the tenant feeds it with none and is never said
+// to have been judged there.
+func TestGCPLoggingRowIsNotWorkspaces(t *testing.T) {
+	in := gcpProjectRoot(t)
+	ws := workspaceIdentityReport(t)
+	in.Assets = append(in.Assets, ws.Assets...)
+	r := build(in)
+	rw := row(t, r, string(finding.AreaLogging))
+	for _, si := range rw.SubItems {
+		if si.Asset != "cloud:gcp:example-prod" {
+			t.Fatalf("%s judged logging: %+v", si.Asset, si)
+		}
+	}
+	// "cloud audit logs" stays on the list: not every asset feeding the
+	// row judges it (the shared rule of Builds, conservative).
+	if !slices.ContainsFunc(rw.NotJudged, func(i FixedItem) bool { return i.ID == "logging.workspace_alerts" }) || len(rw.Reasons) != 0 {
+		t.Fatalf("%+v", rw)
 	}
 }

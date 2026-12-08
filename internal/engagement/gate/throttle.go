@@ -43,7 +43,7 @@ var providers = map[string]provider{
 	// Manager; step 2 adds IAM; step 3 Compute and Cloud SQL Admin; later
 	// steps add their hosts (docs/spec/gcp-collector.md, "Reads and
 	// projections").
-	"gcp":    {display: "Google Cloud", pages: pageMetadata{cursor: "pageToken", size: "pageSize"}, source: "gcp", hosts: []string{"cloudresourcemanager.googleapis.com", "iam.googleapis.com", "compute.googleapis.com", "sqladmin.googleapis.com"}, concurrency: 2, rate: 5},
+	"gcp":    {display: "Google Cloud", pages: pageMetadata{cursor: "pageToken", size: "pageSize"}, source: "gcp", hosts: []string{"cloudresourcemanager.googleapis.com", "iam.googleapis.com", "compute.googleapis.com", "sqladmin.googleapis.com", "storage.googleapis.com", "logging.googleapis.com", "orgpolicy.googleapis.com"}, concurrency: 2, rate: 5},
 	"crt.sh": {source: "crt.sh", operator: "Sectigo", hosts: []string{"crt.sh"}, concurrency: 1, rate: 1, timeout: 60 * time.Second},
 	"web":    {web: true},
 }

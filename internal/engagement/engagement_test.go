@@ -256,6 +256,13 @@ func TestValidationErrors(t *testing.T) {
 		{"sending and no_mail", minimal + "mail:\n  senders:\n    - {domain: example.com, service: sendgrid}\n  no_mail: [example.com]\n", 13, "mail.no_mail[0]", "also has a sender", false},
 		{"dkim selector with an underscore", minimal + "mail:\n  senders:\n    - {domain: example.com, service: sendgrid, dkim_selectors: [s_1]}\n", 12, "mail.senders[0].dkim_selectors[0]", "not a DKIM selector", false},
 		{"dkim selector label too long", minimal + "mail:\n  senders:\n    - {domain: example.com, service: sendgrid, dkim_selectors: [" + strings.Repeat("s", 64) + "]}\n", 12, "mail.senders[0].dkim_selectors[0]", "not a DKIM selector", false},
+		{"backup resource not gcp", minimal + "data:\n  backups:\n    - {where: s3, resource: aws:example/buckets/b}\n", 12, "data.backups[0].resource", "write gcp:<project-id>/<kind>/<name>", false},
+		{"backup resource missing a part", minimal + "data:\n  backups:\n    - {where: gcs, resource: gcp:example-prod/buckets}\n", 12, "data.backups[0].resource", "all three parts", false},
+		{"backup resource wildcard", minimal + "data:\n  backups:\n    - {where: gcs, resource: \"gcp:example-prod/buckets/*\"}\n", 12, "data.backups[0].resource", "wildcards", false},
+		{"backup resource bad project", minimal + "data:\n  backups:\n    - {where: gcs, resource: gcp:Prod/buckets/b1}\n", 12, "data.backups[0].resource", "not a GCP project id", false},
+		{"backup resource unknown kind", minimal + "data:\n  backups:\n    - {where: gcs, resource: gcp:example-prod/disks/d1}\n", 12, "data.backups[0].resource", "not a kind scheck knows", false},
+		{"backup resource kind not taken", minimal + "data:\n  backups:\n    - {where: gcs, resource: gcp:example-prod/firewalls/f1}\n", 12, "data.backups[0].resource", "takes only buckets and sql", false},
+		{"backup resource bad bucket", minimal + "data:\n  backups:\n    - {where: gcs, resource: gcp:example-prod/buckets/Bad_Bucket}\n", 12, "data.backups[0].resource", "not a valid buckets name", false},
 		{"not_used area", minimal + "not_used: [servers]\n", 10, "not_used[0]", "not one of", false},
 		{"ci not declared", minimal + "assets:\n  shop-repo:\n    repo: github:example-org/shop\n    ci: circleci\n", 13, "assets.shop-repo.ci", "not a tool declared", false},
 		{"empty kind, as the recon stanza writes it", minimal + "people:\n  dave: {kind: \"\", workspace: [dave@example.com]}\n", 11, "people.dave.kind", "find out: an admin nobody can name", false},
@@ -658,5 +665,24 @@ func TestMailboxApprovalValidatesAndDoesNotChangeScope(t *testing.T) {
 	later, err := Parse("e.yaml", []byte(root+"authorization:\n  mailboxes:\n    - {asset: google-workspace:example.com, by: CEO, date: 2027-01-01, expires: 2027-03-01}\n"), testOpts)
 	if err != nil || len(later.Warnings) != 1 || !strings.Contains(later.Warnings[0], "starts on 2027-01-01") {
 		t.Fatalf("%v %v", err, later.Warnings)
+	}
+}
+
+// data.backups[].resource is a declaration: a bucket or Cloud SQL instance
+// in a project outside every root is kept, parsed, never refused.
+func TestBackupResourceOutsideScopeIsADeclaration(t *testing.T) {
+	file := minimal + "data:\n  backups:\n    - {where: gcs, resource: gcp:other-project/buckets/acme.backups-1}\n    - {where: dumps, resource: gcp:other-project/sql/main-db}\n    - {where: tape}\n"
+	e, err := Parse("e.yaml", []byte(file), testOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, b := range e.Data.Backups {
+		if c, ok := b.BackupResource(); ok {
+			got = append(got, c.Project+"|"+c.Kind+"|"+c.Name+"|"+c.String())
+		}
+	}
+	if strings.Join(got, " ") != "other-project|buckets|acme.backups-1|gcp:other-project/buckets/acme.backups-1 other-project|sql|main-db|gcp:other-project/sql/main-db" {
+		t.Fatal(got)
 	}
 }

@@ -161,9 +161,14 @@ type DataItem struct {
 
 // Backup is a declaration, not a reference: Account may name an account
 // outside scope (docs/spec/engagement.md, "Identity, references and validation").
+// Resource names the bucket or Cloud SQL instance that holds the backups,
+// gcp:<project-id>/buckets/<name> or gcp:<project-id>/sql/<name>; it may
+// name a project outside scope, as Account may (docs/spec/engagement.md,
+// "Cloud resources").
 type Backup struct {
-	Where   string `yaml:"where,omitempty" json:"where,omitempty"`
-	Account string `yaml:"account,omitempty" json:"account,omitempty"`
+	Where    string `yaml:"where,omitempty" json:"where,omitempty"`
+	Account  string `yaml:"account,omitempty" json:"account,omitempty"`
+	Resource string `yaml:"resource,omitempty" json:"resource,omitempty"`
 }
 
 // Intent is what is exposed on purpose, what must not be reachable, and the

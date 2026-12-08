@@ -318,6 +318,9 @@ const (
 	// (docs/spec/gcp-collector.md, "Admission of parameters").
 	GCPFolder
 	GCPServiceAccount
+	// GCPBucket is a Cloud Storage bucket's name, admitted only from the
+	// current bucket list of the same project.
+	GCPBucket
 )
 
 // Param is one typed parameter. An optional parameter may be left out; it
@@ -437,8 +440,10 @@ type compiled struct {
 	// set from the compiled templates in gcp.go, never by a collector.
 	gcpBind, gcpWalk string
 	// gcpAccounts says the op lists a project's service accounts, whose
-	// kept emails admit that project's key lists (gcp.go).
-	gcpAccounts bool
+	// kept emails admit that project's key lists (gcp.go); gcpBuckets that
+	// it lists a project's buckets, whose kept names admit that project's
+	// bucket policy reads.
+	gcpAccounts, gcpBuckets bool
 	// sig is a probe op's compiled signature.
 	sig *regexp.Regexp
 }
@@ -567,7 +572,7 @@ func parseTemplate(op Op) (c *compiled, rawQuery string, wholePath bool, err err
 // declareParams checks each parameter's name and type.
 func (c *compiled) declareParams(prov provider, wholePath bool) error {
 	for _, p := range c.Params {
-		if p.Name == "" || p.Type < Login || p.Type > GCPServiceAccount {
+		if p.Name == "" || p.Type < Login || p.Type > GCPBucket {
 			return fmt.Errorf("parameter %q has no type", p.Name)
 		}
 		if _, dup := c.types[p.Name]; dup {
@@ -1162,6 +1167,11 @@ func bindValue(t ParamType, v string) (string, error) {
 	case GCPServiceAccount:
 		if !gcpServiceAccountRE.MatchString(v) {
 			return "", errors.New("not a Google Cloud service account email")
+		}
+		return v, nil
+	case GCPBucket:
+		if !gcpBucketRE.MatchString(v) {
+			return "", errors.New("not a Cloud Storage bucket name")
 		}
 		return v, nil
 	}

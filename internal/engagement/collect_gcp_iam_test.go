@@ -2,6 +2,7 @@ package engagement
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"slices"
@@ -65,6 +66,12 @@ const (
 		`"backupConfiguration":{"enabled":false,"pointInTimeRecoveryEnabled":false},"deletionProtectionEnabled":false}}]}`
 )
 
+// gcpDefaultSinkFilter is the _Default sink's filter as Google creates it,
+// as a JSON string.
+const gcpDefaultSinkFilter = `"NOT LOG_ID(\"cloudaudit.googleapis.com/activity\") AND NOT LOG_ID(\"externalaudit.googleapis.com/activity\") AND ` +
+	`NOT LOG_ID(\"cloudaudit.googleapis.com/system_event\") AND NOT LOG_ID(\"externalaudit.googleapis.com/system_event\") AND ` +
+	`NOT LOG_ID(\"cloudaudit.googleapis.com/access_transparency\") AND NOT LOG_ID(\"externalaudit.googleapis.com/access_transparency\")"`
+
 const iamPolicy = `{"version":3,"etag":"BwX","bindings":[` +
 	`{"role":"roles/owner","members":["user:Bob.Dev@gmail.com","user:alice@example.com"]},` +
 	`{"role":"roles/editor","members":["serviceAccount:111-compute@developer.gserviceaccount.com","serviceAccount:111@cloudservices.gserviceaccount.com","deleted:user:old@example.com?uid=123"]},` +
@@ -103,6 +110,7 @@ func TestCheckJudgesAProjectRootsIAM(t *testing.T) {
 	}
 	slices.Sort(ids)
 	want := []string{
+		"gcp.data_access_logs_off gcp:example-prod",
 		"gcp.firewall_admin_port_open gcp:example-prod/firewalls/default-allow-ssh",
 		"gcp.project_without_organization gcp:example-prod",
 		"gcp.public_binding gcp:example-prod",
@@ -157,7 +165,10 @@ func TestCheckJudgesAProjectRootsIAM(t *testing.T) {
 	}) {
 		t.Fatalf("%+v", row)
 	}
-	if row := gcpRow(t, out, "logging"); !strings.Contains(row.Reasons[0].Detail, "no GCP rule for this area is built") {
+	// The audit log rules feed the Logging row (G1 step 4): "cloud audit
+	// logs" leaves its list; the sinks Google refused leave it partial.
+	if row := gcpRow(t, out, "logging"); row.Mark != "partial" || slices.ContainsFunc(row.NotJudged, func(i ereport.FixedItem) bool { return i.ID == "logging.cloud_audit" }) ||
+		!slices.ContainsFunc(row.Reasons, func(r ereport.ReasonDetail) bool { return r.Reason == "insufficient_permission:logging.sinks.list" }) {
 		t.Fatalf("%+v", row)
 	}
 	// Plan ordered the one project; Check kept what it read.
@@ -342,4 +353,100 @@ func excerpts(f ereport.Finding) string {
 		out = append(out, e.Excerpt)
 	}
 	return strings.Join(out, "\n")
+}
+
+// Step 4 through the real gate: a public bucket fires, the bucket policy
+// is read only for the listed bucket, a declared backup bucket's resource
+// is shown verified to exist, and a value redaction removes from a kept
+// exclusion filter leaves that exclusion undecided while it reaches
+// neither the run directory nor the report. A sink's destination and a
+// bucket's labels are dropped before redaction.
+func TestAGCPBucketAndLogSettingsEndToEnd(t *testing.T) {
+	base := iamReply(`{}`)
+	f := &fakeGoogle{reply: func(r *http.Request) (int, string) {
+		switch r.URL.Path {
+		case "/storage/v1/b":
+			return 200, `{"items":[{"name":"exports","labels":{"x":"` + gcpDropCanary + `"},"iamConfiguration":{"uniformBucketLevelAccess":{"enabled":true},"publicAccessPrevention":"inherited"}},` +
+				`{"name":"acme-backups","iamConfiguration":{"uniformBucketLevelAccess":{"enabled":true},"publicAccessPrevention":"enforced"},"versioning":{"enabled":true}}]}`
+		case "/storage/v1/b/exports/iam":
+			return 200, `{"bindings":[{"role":"roles/storage.objectViewer","members":["allUsers"]}]}`
+		case "/storage/v1/b/acme-backups/iam":
+			return 200, `{"bindings":[]}`
+		case "/v2/projects/example-prod/sinks":
+			return 200, `{"sinks":[{"name":"_Default","destination":"logging.googleapis.com/` + gcpDropCanary + `","writerIdentity":"` + gcpDropCanary + `","disabled":false,"filter":` + gcpDefaultSinkFilter + `}]}`
+		case "/v2/projects/example-prod/exclusions":
+			return 200, `{"exclusions":[{"name":"drop","disabled":false,"filter":"LOG_ID(\"` + gcpKeptSeed + `\")","description":"` + gcpDropCanary + `"}]}`
+		}
+		return base(r)
+	}}
+	file := gcpProjectFile + "data:\n  backups:\n    - {where: nightly dumps, resource: gcp:example-prod/buckets/acme-backups}\n" +
+		"    - {where: old dumps, resource: gcp:example-prod/buckets/gone}\n    - {where: elsewhere, resource: gcp:other-proj/buckets/xyz}\n" +
+		"    - {where: database, resource: gcp:example-prod/sql/main}\n" + "redact_extra:\n  - \"SEEDKEPT[0-9]+\"\n"
+	out, dir := gcpRun(t, file, f)
+	sent := strings.Join(f.seen(), " ")
+	if !strings.Contains(sent, "/storage/v1/b/exports/iam?optionsRequestedPolicyVersion=3") || !strings.Contains(sent, "/storage/v1/b/acme-backups/iam?") {
+		t.Fatalf("sent %s", sent)
+	}
+	got := findingsOf(out)
+	if f, ok := got["gcp.bucket_public gcp:example-prod/buckets/exports"]; !ok || f.Severity != "high" {
+		t.Fatalf("%v", got)
+	}
+	// The declared backup bucket keeps versions; the redacted exclusion
+	// filter alone (the _Default sink's is Google's) leaves the exclusion
+	// rule undecided, never disproved.
+	// The declared bucket missing from the list abstains, so neither
+	// assessment is complete.
+	status := map[string]string{}
+	for _, a := range out.Report.Assessments {
+		status[a.ID] = fmt.Sprint(a.Status, " ", a.Reason, " ", a.Complete)
+	}
+	if status["gcp.backup_bucket_unprotected"] != "not_matched unavailable:gcp_evidence false" || status["gcp.audit_logs_excluded"] != "not_matched unavailable:filter_not_recognized false" {
+		t.Fatalf("%v", status)
+	}
+	var decl []string
+	for _, r := range out.Report.Coverage {
+		for _, d := range r.DeclaredNotVerified {
+			decl = append(decl, d.Detail)
+		}
+	}
+	want := []string{
+		"backups declared in nightly dumps (gcp:example-prod/buckets/acme-backups): the bucket is in the bucket list of example-prod; what it holds and whether a backup restores were not verified",
+		"backups declared in old dumps (gcp:example-prod/buckets/gone): the complete bucket list of example-prod has no such bucket",
+		"backups declared in elsewhere (gcp:other-proj/buckets/xyz): other-proj is outside scope, so the bucket was not read",
+		"backups declared in database (gcp:example-prod/sql/main), not verified",
+	}
+	for _, w := range want {
+		if !slices.Contains(decl, w) {
+			t.Fatalf("no %q in %q", w, decl)
+		}
+	}
+	if out.Report.Redaction.Operator.Matches == 0 {
+		t.Fatal("the redaction was not counted")
+	}
+	check, _ := os.ReadFile(dir.File("check.json"))
+	if !strings.Contains(string(check), "[REDACTED:") {
+		t.Fatal("no redaction marker in check.json")
+	}
+	gcpAbsent(t, out, dir, gcpKeptSeed, gcpDropCanary, gcpRefreshSeed, gcpSecretSeed, gcpAccessSeed)
+}
+
+// A bucket list Google refused: the declared bucket is said not verified,
+// never "no such bucket".
+func TestAGCPDeclaredBucketOverAnUnreadList(t *testing.T) {
+	base := iamReply(`{}`)
+	f := &fakeGoogle{reply: func(r *http.Request) (int, string) {
+		if r.URL.Path == "/storage/v1/b" {
+			return 403, `{"error":{"code":403,"status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"IAM_PERMISSION_DENIED","metadata":{"permission":"storage.buckets.list"}}]}}`
+		}
+		return base(r)
+	}}
+	out, _ := gcpRun(t, gcpProjectFile+"data:\n  backups:\n    - {where: gcs, resource: gcp:example-prod/buckets/acme-backups}\n", f)
+	for _, r := range out.Report.Coverage {
+		for _, d := range r.DeclaredNotVerified {
+			if d.Detail == "backups declared in gcs (gcp:example-prod/buckets/acme-backups): the bucket list of example-prod was not read whole, so whether the bucket exists was not verified" {
+				return
+			}
+		}
+	}
+	t.Fatalf("%+v", out.Report.Coverage)
 }

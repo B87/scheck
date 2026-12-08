@@ -110,7 +110,10 @@ func (b *builder) judged(area finding.Area) []AssetInput {
 			out = append(out, a)
 			continue
 		}
-		if (a.Collector == "web" || (a.Label != "" && len(a.Judged) > 0)) && feeds(area, a) && (area == finding.AreaExternal || area == finding.AreaEmail || area == finding.AreaWeb || area == finding.AreaSecrets || area == finding.AreaIdentity || area == finding.AreaCICD || area == finding.AreaCloud || area == finding.AreaData) {
+		// Logging is judged only by a collector that words a plan for it (the
+		// GCP audit log rules): a Workspace tenant feeds the row with none.
+		logging := area == finding.AreaLogging && planOf(a, area) != nil
+		if (a.Collector == "web" || (a.Label != "" && len(a.Judged) > 0)) && feeds(area, a) && (area == finding.AreaExternal || area == finding.AreaEmail || area == finding.AreaWeb || area == finding.AreaSecrets || area == finding.AreaIdentity || area == finding.AreaCICD || area == finding.AreaCloud || area == finding.AreaData || logging) {
 			out = append(out, a)
 		}
 	}

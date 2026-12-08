@@ -2526,8 +2526,8 @@ passes of that day where these differ):
    recognized-absence question of the Compute and Cloud SQL fields (`disabled`,
    `ipv4Enabled`, `authorizedNetworks`, `sslMode`, `backupConfiguration`) and the shape of
    the aggregated lists' warnings, to the live test (step 5); a rule with no source field
-   (abstains until pinned); `data.backups[].resource` in the backups excerpt (step 4, with
-   the locator; step 3 shows `data.backups[].where` as written); hierarchical and network firewall
+   (abstains until pinned); `data.backups[].resource` in the backups excerpt (built in step
+   4, with the locator); hierarchical and network firewall
    policies and load balancer backends (not read in G1: a standing gap and an abstention).
    Carried from the step 3 review (2026-12-08), not fixed:
    - a deny at the same priority as the allow abstains (conservative) until Google's
@@ -2547,7 +2547,43 @@ passes of that day where these differ):
    - with no Cloud SQL instance listed, the Data stores row reads "checked in part" under
      a project root and "not checked" under an organization root (the shared marking
      rules, not GCP's).
-4. **Storage, backups and logging rules.**
+4. **Storage, backups and logging rules.** Built; its own decisions are in the spec's "As
+   built in step 4": the Cloud Storage, Cloud Logging and Organization Policy reads (`GET`
+   only, a bucket admitted only from its project's current list), `gcp.bucket_public`,
+   `gcp.backup_bucket_unprotected` over declared buckets only (the rest counted in a readout
+   line), the three audit log rules, and `data.backups[].resource` with its locator
+   (`gcp:<project-id>/buckets|sql/<name>`, exit 3 at intake when malformed). Carried:
+   - the recognized-absence rows of the new fields, decided 2026-12-08 (absent
+     `versioning` is off, absent `retentionPolicy` none, a sink's or an exclusion's absent
+     `disabled` enabled), each to confirm in the live test (step 5); a missing `filter`
+     stays unknown;
+   - the Data Access service name `cloudsql.googleapis.com` and the `_Default` sink's
+     default filter, to confirm in the live test;
+   - `exposed_on_purpose[].resource` (the `exposure` move of `gcp.bucket_public`),
+     `accepted_risks[].subject` on a cloud resource and C4 (step 5);
+   - objects' own ACLs, disk snapshots and images (not read in G1: a standing gap and an
+     unread sub-item);
+   - the backup raise reads the bucket's and project's policies, not the folder's or the
+     organization's;
+   - a log filter beyond AND-joined terms (`OR`, parentheses) abstains; reading it needs a
+     parser decision;
+   - the fixed not-judged list's wording (`report.md`) still names this version's items as
+     before; rewording it touches every golden;
+   - `gcp.bucket_public`'s fix names `intent.exposed_on_purpose`, whose `resource` key is
+     step 5's;
+   - beside a Workspace tenant, `logging.cloud_audit` stays on the Logging row's fixed list
+     (the shared `Builds` rule needs every asset feeding the row to judge it).
+   - the Logging row with a Workspace tenant beside a GCP root: its `assets_covered` lists
+     the tenant, and "cloud audit logs" stays in the not-judged list while audit-log
+     findings fire (review of 2026-12-08, not fixed);
+   - from the second review round (2026-12-08), not fixed: an organization policy rule
+     whose `condition` is not an object is dropped by the projection and read as
+     unconditional (set `PreserveMalformed` on `gcp.org_policy_pap`); a public grant above
+     a bucket of a write-only or list-only storage role (`roles/storage.objectCreator`)
+     fires "can be read by anyone" (a read-role table for that decision); an unrecognised
+     member on the bucket's own policy does not block its disproval as one above does;
+     `gcp.bucket_public`'s fix says to remove the grant "from its permissions" when the
+     grant is on a level above.
 5. **The credential warning, the declarations and the interview** (Q1 to Q4, whose wording
    the `client` subagent checks), coverage wording, the example under `docs/examples/`,
    and the `make live` test (written; run only by the maintainer).

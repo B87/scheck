@@ -1192,8 +1192,15 @@ func (r *run) reportInput(evidence map[string]string, judged map[string][]findin
 		if b.Account != "" {
 			detail += " (" + b.Account + ")"
 		}
+		outcome := ", not verified"
+		if c, ok := b.BackupResource(); ok {
+			detail += " (" + c.String() + ")"
+			if o := r.declaredBackup(c); o != "" {
+				outcome = o
+			}
+		}
 		in.Declarations = append(in.Declarations, ereport.Declaration{Area: "data",
-			Source: fmt.Sprintf("%s data.backups[%d]", res.Source.Path, i), Detail: detail + ", not verified"})
+			Source: fmt.Sprintf("%s data.backups[%d]", res.Source.Path, i), Detail: detail + outcome})
 	}
 	for i, st := range res.Secrets.Production {
 		in.Declarations = append(in.Declarations, ereport.Declaration{Area: "secrets",
@@ -1544,4 +1551,40 @@ func sessionSites(sites []gate.Site) []ereport.SiteInput {
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(strconv.FormatBool(a.FirstParty), strconv.FormatBool(b.FirstParty)))
 	})
 	return out
+}
+
+// declaredBackup words what the cloud roots read of a declared backup
+// bucket, as a whole clause: it is in its project's bucket list, not in a
+// complete one, in one not read whole, or its project is outside scope
+// (docs/spec/report.md, "Declared, not verified"). "" for a Cloud SQL
+// instance, which is shown as declared, not verified.
+func (r *run) declaredBackup(c CloudResource) string {
+	if c.Kind != "buckets" {
+		return ""
+	}
+	unsettled := false
+	var assets []ReconAsset
+	if r.recon != nil {
+		assets = r.recon.Assets
+	}
+	for _, ra := range assets {
+		if ra.GCP == nil || ra.Root != ra.ID {
+			continue
+		}
+		owned, known, listed, whole := ra.GCP.DeclaredBucket(c.Project, c.Name)
+		switch {
+		case listed:
+			return ": the bucket is in the bucket list of " + c.Project + "; what it holds and whether a backup restores were not verified"
+		case owned && whole:
+			return ": the complete bucket list of " + c.Project + " has no such bucket"
+		case owned:
+			return ": the bucket list of " + c.Project + " was not read whole, so whether the bucket exists was not verified"
+		case !known:
+			unsettled = true
+		}
+	}
+	if unsettled {
+		return ": an organization's hierarchy was not read whole, so whether " + c.Project + " is in scope was not verified"
+	}
+	return ": " + c.Project + " is outside scope, so the bucket was not read"
 }

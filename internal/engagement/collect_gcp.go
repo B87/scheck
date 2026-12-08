@@ -139,8 +139,13 @@ func (r *run) gcpView(a ResolvedAsset) gcp.Context {
 		p := r.res.People[handle]
 		view.People = append(view.People, gcp.Person{Handle: handle, Addresses: p.Workspace, Kind: p.Kind})
 	}
-	for _, b := range r.res.Data.Backups {
-		view.Backups = append(view.Backups, b.Where)
+	for i, b := range r.res.Data.Backups {
+		where := b.Where
+		if res, ok := b.BackupResource(); ok {
+			where += " (" + res.String() + ")"
+			view.BackupResources = append(view.BackupResources, gcp.BackupResource{Index: i, Project: res.Project, Kind: res.Kind, Name: res.Name})
+		}
+		view.Backups = append(view.Backups, where)
 	}
 	matters := map[string]bool{}
 	for _, m := range r.res.Data.MattersMost {

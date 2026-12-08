@@ -19,6 +19,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -61,7 +62,8 @@ func gcpRun(t *testing.T, raw string, f *fakeGoogle) (*Outcome, *RunDir) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"oauth2.googleapis.com", "cloudresourcemanager.googleapis.com", "iam.googleapis.com", "compute.googleapis.com", "sqladmin.googleapis.com"},
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"oauth2.googleapis.com", "cloudresourcemanager.googleapis.com", "iam.googleapis.com", "compute.googleapis.com", "sqladmin.googleapis.com",
+		"storage.googleapis.com", "logging.googleapis.com", "orgpolicy.googleapis.com"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true,
 		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
@@ -194,8 +196,10 @@ func TestReconBindsAGCPProjectRoot(t *testing.T) {
 	}}
 	out, dir := gcpRun(t, gcpProjectFile, f)
 	if got := strings.Join(f.seen(), " "); got != "/v3/projects/example-prod? /v3/projects/example-prod:getIamPolicy? /v1/projects/example-prod/serviceAccounts?pageSize=100"+
+		" /storage/v1/b?maxResults=100&project=example-prod&projection=full"+
 		" /compute/v1/projects/example-prod/global/firewalls?maxResults=500 /compute/v1/projects/example-prod/aggregated/instances?maxResults=100&returnPartialSuccess=true"+
-		" /compute/v1/projects/example-prod/aggregated/forwardingRules?maxResults=500&returnPartialSuccess=true /v1/projects/example-prod/instances?" {
+		" /compute/v1/projects/example-prod/aggregated/forwardingRules?maxResults=500&returnPartialSuccess=true /v1/projects/example-prod/instances?"+
+		" /v2/projects/example-prod/sinks? /v2/projects/example-prod/exclusions?" {
 		t.Fatalf("sent %v", got)
 	}
 	a := out.Report.Assets[0]
@@ -211,7 +215,10 @@ func TestReconBindsAGCPProjectRoot(t *testing.T) {
 	if row := gcpRow(t, out, "cloud"); row.Mark != "not_assessed" {
 		t.Fatalf("%+v", row)
 	}
-	if row := gcpRow(t, out, "logging"); row.Mark != "not_assessed" || row.Population == nil || row.Population.Read != 1 || row.Reasons[0].Reason != "no_rule" || !strings.Contains(row.Reasons[0].Detail, "no GCP rule for this area is built") {
+	// The audit log reads Google refused: not assessed with their reasons,
+	// never "no rule".
+	if row := gcpRow(t, out, "logging"); row.Mark != "not_assessed" || row.Population == nil || row.Population.Read != 1 || row.Reasons[0].Reason == "no_rule" ||
+		!slices.ContainsFunc(row.Reasons, func(r ereport.ReasonDetail) bool { return r.Reason == "insufficient_permission:logging.sinks.list" }) {
 		t.Fatalf("logging: %+v", row)
 	}
 	// The Cloud SQL list Google did not answer: the backups group is not
@@ -282,9 +289,9 @@ func TestReconWalksAGCPOrganization(t *testing.T) {
 	}}
 	out, dir := gcpRun(t, gcpOrgFile, f)
 	// The walk's seven reads, then Check: the organization's and the
-	// folder's policies, and each project's policy, account list and four
-	// network and database lists.
-	if got := f.seen(); len(got) != 27 {
+	// folder's policies, and each project's policy, account list, bucket
+	// list, four network and database lists and two logging lists.
+	if got := f.seen(); len(got) != 36 {
 		t.Fatalf("sent %v", got)
 	}
 	for _, p := range f.seen() {

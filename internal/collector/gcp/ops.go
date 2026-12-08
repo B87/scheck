@@ -26,17 +26,31 @@ const (
 	OpInstances       = "gcp.instances"
 	OpForwardingRules = "gcp.forwarding_rules"
 	OpSQLInstances    = "gcp.sql_instances"
+	// The storage and logging reads of step 4: a project's buckets, one
+	// bucket's IAM policy (a GET, admitted from the bucket list), the
+	// project's log sinks and exclusions, and the effective organization
+	// policy of public access prevention (an optional role).
+	OpBuckets           = "gcp.buckets"
+	OpBucketIAM         = "gcp.bucket_iam"
+	OpLoggingSinks      = "gcp.logging_sinks"
+	OpLoggingExclusions = "gcp.logging_exclusions"
+	OpOrgPolicyPAP      = "gcp.org_policy_pap"
 
 	resourceManager = "https://cloudresourcemanager.googleapis.com/v3"
 	iam             = "https://iam.googleapis.com/v1"
 	compute         = "https://compute.googleapis.com/compute/v1/projects/{project}"
 	sqladmin        = "https://sqladmin.googleapis.com/v1/projects/{project}"
+	storage         = "https://storage.googleapis.com/storage/v1/b"
+	logging         = "https://logging.googleapis.com/v2/projects/{project}"
 	subjectProject  = "cloud:gcp:{project}"
 	subjectOrg      = "cloud:gcp:organizations/{organization}"
 	// maxPages is each list's page cap (docs/spec/gcp-collector.md,
 	// "Roots and binding", "Limits"). No pageSize is sent: its maximum is
 	// unconfirmed, so Google's default applies.
 	maxPages = 10
+	// conditionPresence keeps only that an organization policy rule has a
+	// condition (orgPolicy).
+	conditionPresence = "spec.rules.condition.presence_only"
 )
 
 // policyKeep are a policy's kept fields: the bindings, their conditions'
@@ -49,7 +63,8 @@ var policyKeep = []string{"bindings.role", "bindings.members", "bindings.conditi
 // Ops are the collector's reads: the two root binds and the hierarchy walk
 // (step 1), the policies, service accounts and keys (step 2), and the
 // firewall rules, instances, forwarding rules and Cloud SQL instances
-// (step 3)
+// (step 3), and the buckets, their policies, the log sinks and
+// exclusions and the effective public access prevention (step 4)
 // (docs/spec/gcp-collector.md, "Reads and projections"). The gate sets the
 // projection: kept fields are the only ones that reach redaction.
 var Ops = []gate.Op{
@@ -66,6 +81,11 @@ var Ops = []gate.Op{
 	projectList(OpInstances, compute+"/aggregated/instances?maxResults=100&returnPartialSuccess=true&pageToken={page_token}", "instances", "unreachables", instanceKeep),
 	projectList(OpForwardingRules, compute+"/aggregated/forwardingRules?maxResults=500&returnPartialSuccess=true&pageToken={page_token}", "forwardingRules", "unreachables", forwardingKeep),
 	projectList(OpSQLInstances, sqladmin+"/instances?pageToken={page_token}", "", "warnings", sqlKeep),
+	projectList(OpBuckets, storage+"?project={project}&projection=full&maxResults=100&pageToken={page_token}", "", "", bucketKeep),
+	bucketPolicy(),
+	named(projectList(OpLoggingSinks, logging+"/sinks?pageToken={page_token}", "", "", sinkKeep), "sinks"),
+	named(projectList(OpLoggingExclusions, logging+"/exclusions?pageToken={page_token}", "", "", exclusionKeep), "exclusions"),
+	orgPolicy(),
 }
 
 // The kept fields of the step 3 reads (docs/spec/gcp-collector.md, "Reads
@@ -80,7 +100,21 @@ var (
 		"networkInterfaces.accessConfigs.type", "networkInterfaces.ipv6AccessConfigs.externalIpv6",
 		"networkInterfaces.ipv6AccessConfigs.type", "serviceAccounts.email", "serviceAccounts.scopes"}
 	forwardingKeep = []string{"name", "loadBalancingScheme", "IPProtocol", "portRange", "ports", "allPorts"}
-	sqlKeep        = []string{"name", "instanceType", "settings.ipConfiguration.ipv4Enabled", "settings.ipConfiguration.authorizedNetworks.value",
+	// A bucket's IAM settings, protection settings and ACL entities; never
+	// its labels, its objects or an ACL entry's email or project team.
+	// versioning and retentionPolicy are kept whole (enabled; the period,
+	// lock and effective time): their absence reads as off and none
+	// (absentMeans), so a value of another shape must reach the reader,
+	// which leaves it unknown, rather than be projected away as absent.
+	bucketKeep = []string{"name", "iamConfiguration.uniformBucketLevelAccess.enabled", "iamConfiguration.publicAccessPrevention",
+		"versioning", "retentionPolicy", "softDeletePolicy.retentionDurationSeconds",
+		"acl.entity", "defaultObjectAcl.entity"}
+	// A sink's filter is kept, redacted as every kept field is; its
+	// destination and writer identity are dropped
+	// (docs/spec/gcp-collector.md, "Pages").
+	sinkKeep      = []string{"name", "disabled", "filter", "exclusions.name", "exclusions.filter", "exclusions.disabled"}
+	exclusionKeep = []string{"name", "filter", "disabled"}
+	sqlKeep       = []string{"name", "instanceType", "settings.ipConfiguration.ipv4Enabled", "settings.ipConfiguration.authorizedNetworks.value",
 		"settings.ipConfiguration.sslMode", "settings.ipConfiguration.requireSsl", "settings.ipConfiguration.privateNetwork",
 		"settings.backupConfiguration.enabled", "settings.backupConfiguration.pointInTimeRecoveryEnabled", "settings.deletionProtectionEnabled"}
 )
@@ -93,6 +127,35 @@ func projectList(id, url, scoped, warnings string, keep []string) gate.Op {
 	op := read(id, "", subjectProject, []gate.Param{{Name: "project", Type: gate.GCPProject}, {Name: "page_token", Type: gate.Cursor, Optional: true}}, keep)
 	op.URL = url
 	op.List = &gate.List{Items: "items", Kind: gate.KindOther, Scoped: scoped, Warnings: warnings, Next: &gate.Pages{Param: "page_token", Field: "nextPageToken"}, MaxPages: maxPages}
+	return op
+}
+
+// named is a project list whose page holds its items under another array
+// than items.
+func named(op gate.Op, items string) gate.Op {
+	op.List.Items = items
+	return op
+}
+
+// bucketPolicy reads one bucket's IAM policy, version 3 so conditional
+// bindings are returned; the gate admits the bucket only from its
+// project's current bucket list (docs/spec/gcp-collector.md, "Admission of
+// parameters").
+func bucketPolicy() gate.Op {
+	op := read(OpBucketIAM, "", subjectProject, []gate.Param{{Name: "project", Type: gate.GCPProject}, {Name: "bucket", Type: gate.GCPBucket}},
+		[]string{"bindings.role", "bindings.members", "bindings.condition.expression"})
+	op.URL = storage + "/{bucket}/iam?optionsRequestedPolicyVersion=3"
+	return op
+}
+
+// orgPolicy reads the project's effective public access prevention
+// constraint: each rule's enforce, and whether it carries a condition.
+// conditionPresence is a field no condition has: kept, it projects a rule's
+// condition object to {} (null stays null), so its presence reaches the
+// reader and none of its text (expression, title, description) does.
+func orgPolicy() gate.Op {
+	op := read(OpOrgPolicyPAP, "", subjectProject, []gate.Param{{Name: "project", Type: gate.GCPProject}}, []string{"spec.rules.enforce", conditionPresence})
+	op.URL = "https://orgpolicy.googleapis.com/v2/projects/{project}/policies/storage.publicAccessPrevention:getEffectivePolicy"
 	return op
 }
 

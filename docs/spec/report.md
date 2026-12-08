@@ -569,6 +569,9 @@ the target:
 | `unavailable:external_load_balancer` | an external load balancer may forward the port to instances that have no external address; its backends are not read |
 | `unavailable:hierarchical_firewall` | organization, folder and network firewall policies, which can allow or deny traffic before or after a VPC rule, are not read in this version |
 | `unavailable:destination_ranges` | a firewall rule applies only to some destination addresses, and which instance holds which address is not read in this version |
+| `unavailable:public_access_prevention` | whether the organization policy enforces public access prevention on the bucket's project was not read or not recognized; reading it needs roles/orgpolicy.policyViewer |
+| `unavailable:object_acls` | single objects in a bucket without uniform bucket-level access may be public through their own ACLs, which are not read in this version |
+| `unavailable:filter_not_recognized` | a log filter is written in a form scheck does not read, so whether it drops or keeps audit logs was not decided |
 | `unavailable:mailbox_inactive` | the account list did not report the account active with a mailbox |
 | `unavailable:mailbox_authorization_missing` | the engagement file records no approval for signing in as mailboxes for this asset; to check forwarding, have whoever approves access to staff mailboxes approve it, add `authorization.mailboxes`, and run again |
 | `unavailable:mailbox_authorization_expired` | the approval to sign in as mailboxes has ended or has not yet started; renew the approval and update `expires`, or wait until `date`, and run again |

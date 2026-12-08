@@ -429,6 +429,62 @@ func parseCloud(s string) (Ref, error) {
 	return Ref{ID: "cloud:" + provider + ":" + id, provider: provider, tenant: id}, nil
 }
 
+// CloudResource is a resource in a cloud project, named by its canonical
+// locator gcp:<project-id>/<kind>/<name> (docs/spec/engagement.md, "Cloud
+// resources").
+type CloudResource struct{ Project, Kind, Name string }
+
+// String is the resource's canonical locator.
+func (c CloudResource) String() string { return "gcp:" + c.Project + "/" + c.Kind + "/" + c.Name }
+
+var (
+	// cloudKinds are the locator's kinds; a key takes some of them.
+	cloudKinds = []string{"buckets", "sql", "firewalls", "serviceAccounts", "members", "auditConfigs", "sinks", "exclusions"}
+	// cloudNames are the names scheck checks a kind's name against.
+	cloudNames = map[string]*regexp.Regexp{
+		"buckets": regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$`),
+		"sql":     regexp.MustCompile(`^[a-z][a-z0-9-]{0,97}$`),
+	}
+)
+
+// parseCloudResource parses a resource locator that key takes, of one of
+// kinds. Built in G1 step 4 for data.backups[].resource only.
+func parseCloudResource(s string, kinds ...string) (CloudResource, error) {
+	rest, ok := strings.CutPrefix(s, ProviderGCP+":")
+	if !ok {
+		return CloudResource{}, fmt.Errorf("%q: write gcp:<project-id>/<kind>/<name>, for example gcp:example-prod/buckets/example-backups", s)
+	}
+	if strings.ContainsAny(s, "*?[]") {
+		return CloudResource{}, fmt.Errorf("%q: a resource names one thing; wildcards are not accepted", s)
+	}
+	parts := strings.Split(rest, "/")
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+		return CloudResource{}, fmt.Errorf("%q: write gcp:<project-id>/<kind>/<name>, with all three parts", s)
+	}
+	c := CloudResource{Project: parts[0], Kind: parts[1], Name: parts[2]}
+	switch {
+	case !gcpProject.MatchString(c.Project):
+		return CloudResource{}, fmt.Errorf("%q: %q is not a GCP project id", s, c.Project)
+	case !slices.Contains(cloudKinds, c.Kind):
+		return CloudResource{}, fmt.Errorf("%q: %q is not a kind scheck knows (%s)", s, c.Kind, strings.Join(cloudKinds, ", "))
+	case !slices.Contains(kinds, c.Kind):
+		return CloudResource{}, fmt.Errorf("%q: this key takes only %s", s, strings.Join(kinds, " and "))
+	case cloudNames[c.Kind] != nil && !cloudNames[c.Kind].MatchString(c.Name):
+		return CloudResource{}, fmt.Errorf("%q: %q is not a valid %s name", s, c.Name, c.Kind)
+	}
+	return c, nil
+}
+
+// BackupResource is data.backups[i].resource parsed; ok is false when the
+// entry names none.
+func (b Backup) BackupResource() (CloudResource, bool) {
+	if b.Resource == "" {
+		return CloudResource{}, false
+	}
+	c, err := parseCloudResource(b.Resource, "buckets", "sql")
+	return c, err == nil
+}
+
 // cloudOrg reports whether the ref is a cloud organization.
 func (r Ref) cloudOrg() bool {
 	return r.Kind == KindCloud && strings.HasPrefix(r.tenant, "organizations/")

@@ -116,16 +116,69 @@ func roleText(role string) string {
 	return role + " (what this role allows was not recognized)"
 }
 
+// objectDeleteRoles are PrivilegedRolesVersion's object_delete list: roles
+// that hold storage.objects.delete on a bucket, read for
+// gcp.backup_bucket_unprotected's raise (docs/spec/gcp-collector.md,
+// "Versioned data").
+var objectDeleteRoles = []string{"roles/storage.objectAdmin", "roles/storage.objectUser", "roles/storage.admin",
+	"roles/storage.legacyBucketWriter", "roles/storage.legacyBucketOwner", "roles/editor", "roles/owner"}
+
+func objectDelete(role string) bool { return slices.Contains(objectDeleteRoles, role) }
+
+// BucketRolesVersion versions bucketRoleWords, the bucket-role table, and
+// nonObjectRoles.
+const BucketRolesVersion = "gcp-bucket-roles:2026-12-08.2"
+
+// bucketRoleWords say what a storage role allows on a bucket, for the
+// public-bucket excerpt; a role not here is "what this role allows was not
+// recognized".
+var bucketRoleWords = map[string]string{
+	"roles/storage.objectViewer":       "list object names and read objects",
+	"roles/storage.legacyObjectReader": "read objects whose names are known",
+	"roles/storage.legacyBucketReader": "list object names",
+	"roles/storage.objectCreator":      "write objects",
+	"roles/storage.objectUser":         "list object names, read, write and delete objects",
+	"roles/storage.objectAdmin":        "list object names, read, write and delete objects",
+	"roles/storage.admin":              "read, write and delete objects and change the bucket's permissions",
+	"roles/storage.legacyBucketWriter": "list object names, write and delete objects",
+	"roles/storage.legacyBucketOwner":  "list object names, write and delete objects and change the bucket's permissions",
+	"roles/storage.legacyObjectOwner":  "read objects and change who can read them",
+}
+
+// nonObjectRoles are predefined roles that give no access to objects in
+// buckets: a public grant of one on a project, folder or organization does
+// not make a bucket below it public. A public grant on a level above of a
+// role in neither table (a basic role, a custom role, any other) is not
+// recognized as reaching objects or not, and gcp.bucket_public abstains on
+// it (docs/spec/gcp-collector.md, "Public resources").
+var nonObjectRoles = []string{"roles/run.invoker", "roles/cloudfunctions.invoker", "roles/browser", "roles/iam.securityReviewer"}
+
+// bucketRoleText is a role on a bucket as the excerpt names it.
+func bucketRoleText(role string) string {
+	if w, ok := bucketRoleWords[role]; ok {
+		return role + " (" + w + ")"
+	}
+	return role + " (what this role allows was not recognized)"
+}
+
 // absentMeans is the recognized-absence table: a field Google omits when
 // false or empty, pinned with its document (docs/spec/gcp-collector.md,
 // "Recognized absence is a table, not a JSON default"). Every field not
-// here is unknown when absent. A service account's and a key's disabled
-// are false when absent: Google's JSON encoding follows the proto3 JSON
-// mapping, which leaves out a field holding its default value (false for
-// a bool); decided 2026-12-08, still to confirm in the live test.
+// here is unknown when absent. Each row follows Google's proto3 JSON
+// mapping, which leaves out a field holding its default value (false, an
+// empty message): a service account's and a key's disabled, a bucket's
+// versioning and retentionPolicy, and a log sink's and exclusion's
+// disabled (decided 2026-12-08, each still to confirm in the live test).
+// A present value of another shape is not absence: it stays unknown. A
+// sink's or exclusion's missing filter is not here: on a sink it means
+// every log, a semantic default, not a false one.
 var absentMeans = map[string]bool{
 	"service_account.disabled": true,
 	"key.disabled":             true,
+	"bucket.versioning":        true,
+	"bucket.retention_policy":  true,
+	"sink.disabled":            true,
+	"exclusion.disabled":       true,
 }
 
 // PortsVersion versions the firewall rules' port tables and source breadth

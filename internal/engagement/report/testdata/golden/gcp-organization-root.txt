@@ -59,14 +59,14 @@ Identity and access      checked in part
 Cloud configuration      checked in part
   2 of 3 assets read.
   The access scheck was given cannot read this; it needs resourcemanager.folders.getIamPolicy,
-  read-only where the provider offers it (Access granted to anyone on the project, folder or
-  organization; Administrator roles held by service accounts, including the default ones);
-  organization, folder and network firewall policies, which can allow or deny traffic before or
-  after a VPC rule, are not read in this version (Network firewall rules open to the whole
+  read-only where the provider offers it (Storage buckets, and access granted to anyone on the
+  project, folder or organization; Administrator roles held by service accounts, including the
+  default ones); organization, folder and network firewall policies, which can allow or deny traffic
+  before or after a VPC rule, are not read in this version (Network firewall rules open to the whole
   internet); the organization's whole hierarchy, as read, does not hold this project.
   Google listed no Cloud SQL instance in 3 projects.
-  Not judged in this version: storage buckets and disk snapshots anyone can read; organization-wide
-  guardrails (organization policies).
+  Not judged in this version: organization-wide guardrails (organization policies). Also not judged
+  on the assets read: GCP disk snapshots and images anyone can read remains unassessed.
 Data stores and backups  not checked
   2 of 3 assets read.
   The organization's whole hierarchy, as read, does not hold this project.
@@ -80,11 +80,12 @@ Data stores and backups  not checked
   whether backups exist, where they are kept, and who can delete them.
 Logging and incident readiness not checked
   2 of 3 assets read.
-  The organization's whole hierarchy, as read, does not hold this project.
+  The access scheck was given cannot read this; it needs resourcemanager.folders.getIamPolicy,
+  read-only where the provider offers it (Cloud audit log configuration); the Google Cloud evidence
+  it needs was missing or not recognized (Cloud audit log configuration); the organization's whole
+  hierarchy, as read, does not hold this project.
   Not judged in this version: alerts on administrator changes and suspicious sign-ins in Workspace;
-  GitHub audit log retention and streaming; cloud audit logs; whether host logs are kept anywhere
-  off the host. Also not judged on the assets read: org: no GCP rule for this area is built in this
-  version; prod: no GCP rule for this area is built in this version.
+  GitHub audit log retention and streaming; whether host logs are kept anywhere off the host.
 Not requested            Not part of this run: secrets, CI/CD and supply chain, external surface,
                          web application, hosts, email and domain. To include one, list it under
                          roots in the engagement file.
@@ -195,6 +196,10 @@ WHAT LEFT THIS MACHINE
       GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 3 requests.
     sqladmin.googleapis.com: gcp:organizations/123456789012, using the credential in
       GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 1 request.
+    storage.googleapis.com: gcp:organizations/123456789012, using the credential in
+      GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 3 requests.
+    logging.googleapis.com: gcp:organizations/123456789012, using the credential in
+      GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 2 requests.
     oauth2.googleapis.com: gcp:organizations/123456789012, using the credential in
       GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 1 request.
   Your own systems:
@@ -212,7 +217,8 @@ NOTES FOR THE READOUT
   cloud:gcp:organizations/123456789012: Organization hierarchy read: projects 3; folders 1; excluded
     by your exclude entries 1. Check reads the IAM policies of the organization, its folders and
     each project, and each project's service accounts and keys, firewall rules, instances,
-    forwarding rules and Cloud SQL instances.
+    forwarding rules, Cloud SQL instances, storage buckets and their policies, and log sinks and
+    exclusions.
   cloud:gcp:organizations/123456789012: These groups hold Owner or Editor; their members are not
     read in this version: cloud-admins@example.com (roles/owner on gcp:organizations/123456789012).
 

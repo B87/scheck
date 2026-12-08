@@ -11,8 +11,10 @@ is built: the `getIamPolicy` class, the policy, service account and key reads, t
 (`selection.go`), the coverage plans (`coverage_plan.go`) and their engagement wiring
 (`internal/engagement/collect_gcp.go`). Step 3 is built: the Compute and Cloud SQL lists
 (`compute.go`), the two firewall rules (`firewall.go`), the three Cloud SQL rules (`sql.go`)
-and the shared port list `internal/ports`. "As built in step 2" and "As built in step 3" say
-where the build settles what this file leaves open.
+and the shared port list `internal/ports`. Step 4 is built: the Cloud Storage, Cloud Logging and
+Organization Policy reads, the two storage rules (`storage.go`), the three audit log rules
+(`logging.go`) and `data.backups[].resource`. "As built in step 2", "As built in step 3" and
+"As built in step 4" say where the build settles what this file leaves open.
 
 The maintainer decided its shape on 2026-12-08, from a `security-consultant` define pass
 of that day (rules, severities, coverage, wording, questions), a `modularity` design pass
@@ -254,6 +256,145 @@ to confirm):
   reaches redaction and is asserted absent with no marker; a seed in a kept field
   (`sourceTags`, `authorizedNetworks[].value`) is redacted, its marker present, and the
   rules over it never disprove.
+
+**As built in step 4** (2026-12-08; each is the implementing session's, for the maintainer
+to confirm):
+
+- *Reads.* `storage.googleapis.com`, `logging.googleapis.com` and `orgpolicy.googleapis.com`
+  join provider `"gcp"`; no `POST` class is added. Per project, after the keys: the bucket
+  list (`gcp.buckets`, `projection=full`, `maxResults=100` so a page of kept fields stays
+  under the 1 MiB read cap), each listed bucket's policy (`gcp.bucket_iam`, version 3, only
+  `bindings.*` kept), then the step 3 lists, then the sinks and the exclusions
+  (`gcp.logging_sinks`, `gcp.logging_exclusions`). The gate admits a bucket only from the
+  same project's current bucket list (a new first page replaces the admitted set; a name
+  that is not a bucket name is refused at bind, a new `GCPBucket` parameter type). The
+  effective public access prevention (`gcp.org_policy_pap`, `spec.rules.enforce` and a rule's `condition` as presence kept)
+  is read only for a project with an organization or folder parent that holds a bucket whose
+  own setting is not `enforced`. A rule's `condition` is kept as presence only: the op keeps
+  `spec.rules.condition.presence_only`, a field no condition has, so the gate projects a
+  condition to `{}` (`null` stays `null`) and none of its expression, title or description
+  reaches redaction. A bucket's `versioning` and `retentionPolicy` are kept whole (`enabled`;
+  the period, lock and effective time), so a value of another shape reaches the reader, which
+  leaves it unknown, instead of being projected away and read as absent.
+- *Kept and dropped.* A bucket keeps its name, uniform access, public access prevention,
+  versioning, retention period and lock, soft-delete period and the `entity` of each ACL
+  and default object ACL entry; labels, owner, location, an ACL entry's `email`, `domain` and
+  `projectTeam`, and project numbers are dropped. The kept `entity` itself names a principal
+  (`user-<email>`, `group-<email>`, `domain-<domain>`, `project-<team>-<number>`), and it is
+  redacted as every kept field is. A sink keeps its name, `disabled`, `filter` and its exclusions' name, filter and
+  `disabled`; its destination, writer identity and description are dropped. *Spec problem:*
+  the read table and "Pages" keep a sink's `filter`, the drop list drops it; the build keeps
+  it (the `_Default` sink's filter is what tells an edited sink), redacted as every kept
+  field is.
+- *Recognized absence* (decided 2026-12-08 by the maintainer, as for `disabled` in step 2:
+  Google leaves out a field holding its default value). A bucket's absent `versioning` means
+  versioning is off, its absent `retentionPolicy` no retention policy, and a sink's or an
+  exclusion's absent `disabled` enabled ("Recognized absence is a table"; each to confirm
+  in the live test). A present value of another shape (`null`, a string, `versioning: {}`
+  without `enabled`, a redacted period) stays unknown and the rule abstains. An absent
+  `filter` on a sink or exclusion stays unknown: on a sink it means every log, a semantic
+  default, not a false one. So `gcp.backup_bucket_unprotected` fires on a declared bucket
+  that returns neither field, and `gcp.audit_logs_excluded` fires on an exclusion with no
+  `disabled` and a recognized Data Access filter (subject to the sinks that may keep the
+  logs). The readout line says "N buckets have neither versioning nor a retention policy;
+  none of them was declared as holding backups", counting only buckets whose settings were
+  recognized. An ACL is known empty when absent only on a bucket with uniform access
+  explicitly on.
+- *Public access prevention.* `enforced` on the bucket disproves (worded "has no effect;
+  remove it" when a public grant is present). `inherited`, and `unspecified` read as
+  `inherited`, fire with no organization; under an organization or folder the effective
+  policy decides: every rule `enforce: true` disproves, every rule `enforce: false` fires,
+  anything else (mixed, no rules, a rule with a `condition`, which may not apply to the
+  project, redacted, the read refused) abstains `unavailable:public_access_prevention`,
+  naming `roles/orgpolicy.policyViewer`. An absent setting with a public grant abstains.
+  With no public grant seen, a disproval needs the bucket policy whole, no uninterpreted
+  condition, the ACLs known and every level above read whole (below); when one of those is
+  missing, prevention `enforced` on the bucket, or by an effective policy read as enforced,
+  still disproves, worded on prevention ("no grant or ACL entry can give allUsers or
+  allAuthenticatedUsers access"), not on the absence of a binding.
+- *Grants on the levels above a bucket.* A bucket inherits its project's policy, and under
+  an organization root its folders' and the organization's. `gcp.bucket_public` reads every
+  level step 2 read in that chain: a public member holding, on any of them, a role of the
+  bucket-role table (`BucketRolesVersion` `gcp-bucket-roles:2026-12-08.2`) fires the bucket
+  as a grant on the bucket does, its excerpt naming the level ("… on gcp:example-prod, which
+  every bucket in example-prod inherits"), subject to public access prevention as above. A
+  role on the table's new `nonObjectRoles` list (the Cloud Run and Cloud Functions invokers,
+  Browser, Security Reviewer) reaches no object and is passed over; any other role (a basic
+  role, whose access reaches objects through the convenience members of a bucket's own
+  policy, a custom role, any other predefined one) is not recognized either way and the
+  rule abstains `unavailable:gcp_evidence`; a conditional public grant there abstains
+  `unavailable:iam_condition`. A disproval needs every level in the chain read whole, with
+  no member of a kind scheck does not recognise holding a role there (a stricter reading
+  than `gcp.public_binding`'s); otherwise the rule abstains with the first level's reason: a
+  read's own (a permission), `unavailable:gcp_evidence` for a policy not whole or an
+  unrecognized member, `unavailable:inherited_policy_not_read` on a project root with a
+  folder or organization parent, else the cut's reason or `unavailable:gcp_inventory`. A
+  judgment that nothing is public cites every level's read; one that fires, only the
+  levels holding the grant.
+- *Object ACLs.* Objects' own ACLs are not read. A bucket without uniform access gets a "Not
+  checked" line on its judgment, and the group the standing gap
+  `unavailable:object_acls`; a project root's inherited gap, which names more, wins when
+  both apply.
+- *Declared backups.* `data.backups[].resource` is built here: the locator
+  `gcp:<project-id>/<kind>/<name>`, of kind `buckets` or `sql`, may name a project outside
+  scope (a declaration, as `account` is); one scheck cannot parse, a wildcard, a missing
+  part, another kind or an invalid name exits 3 at intake. *Spec problem:* engagement.md,
+  "Cloud resources", gave the locator to step 5; "As built in step 3" and ROADMAP to step
+  4 (engagement.md now says what step 4 built). `exposed_on_purpose[].resource`, `accepted_risks[].subject` on a cloud resource and C4
+  stay step 5's. Plan reads the project holding a declared resource right after
+  `data.matters_most` (`TiersVersion` `gcp-project-tiers:2026-12-08.2`). The rule judges
+  only buckets so named under the root: one missing from a whole list, or a list not whole,
+  abstains; a project outside the root is not judged. The raise `workload_can_delete` reads
+  an `object_delete` role held by a service account that is not a Google service agent on
+  the bucket's or the project's policy, not on a folder or the organization. Every other
+  bucket is counted in the readout line, never judged. The data row's declaration says
+  whether the bucket was in its project's list, absent from a whole list, in a list not
+  read whole, or outside scope; a Cloud SQL resource is shown as declared.
+- *Audit logs.* The `_Default` sink's filter is recognized only as exactly Google's default
+  set of six `NOT LOG_ID(...)` terms (Provider references, 19), or that set with `NOT
+  LOG_ID("cloudaudit.googleapis.com/data_access")` added (which drops). An exclusion filter
+  is read as AND-joined terms; an `OR`, a parenthesis, a redaction or a term scheck does not
+  read makes it `unavailable:filter_not_recognized`. "Another sink keeps them" is read as:
+  an enabled sink other than `_Required` and `_Default`, with no matching exclusion of its
+  own and a filter that selects every Data Access log (empty, or only terms naming that
+  log), disproves a drop, with "Not checked" naming its destination and retention as not
+  read; a sink whose filter may match some of them, or whose `disabled` is not a boolean,
+  abstains `unavailable:filter_not_recognized`. A `logName` equality is read only when it
+  names a log of the project judged (`projects/<this project>/logs/<id>`); one naming
+  another project's log is not recognized, in an exclusion and in a sink, so a sink that
+  keeps another project's Data Access logs never disproves a drop here. The `logName:`
+  substring form names no project and is read as before. A project-level exclusion with the same name as
+  one on `_Default` is judged once, as the sink's. `neverAuditTypes` ships empty
+  (`LogFiltersVersion` `gcp-log-filters:2026-12-08.2`, `.2` for the `logName` reading above). The Cloud SQL service name in the
+  Data Access check, `cloudsql.googleapis.com`, is to confirm in the live test.
+- *A failure is the family's.* A bucket list, sink list or exclusion list refused, cut, or
+  `SERVICE_DISABLED` (`unavailable:api_disabled`) leaves only that family's rules
+  abstaining on `gcp:<project>/buckets` or `gcp:<project>/sinks`; a cut list fires on what
+  it saw and is never disproved.
+- *Coverage.* The cloud group "Access granted to anyone on the project, folder or
+  organization" becomes "Storage buckets, and access granted to anyone on the project,
+  folder or organization" and takes `gcp.bucket_public`; `Builds` takes
+  `cloud.public_storage` off the fixed list (its buckets are judged), and the unread
+  sub-item "Disk snapshots and images" keeps the snapshots its words name. The data group becomes "Backups of cloud
+  databases and declared backup buckets"; `data.backups` stays on the fixed list (where
+  backups are kept, and whether they restore, are not read). A Logging and incident
+  readiness plan, "Cloud audit log configuration", takes `logging.cloud_audit`; the report's
+  predicate (`areas.go`, `judged`) admits the logging area only for an asset whose plan
+  feeds it, so a Workspace tenant does not. *Spec problem:* report.md words the fixed list
+  as this version's; its text was left unchanged to keep the other goldens.
+- *Subject kinds.* `bucket`, `audit_exemption` and `log_route` join `finding.SubjectKinds`
+  and the report schema.
+- *Reason codes.* `unavailable:public_access_prevention`, `unavailable:object_acls` and
+  `unavailable:filter_not_recognized`, in the report's reason table.
+- *Mixed rows.* Beside a GCP root, a judged Workspace tenant gets no sub-item in the
+  Logging row (its limits are the fixed list, as when it is alone), and `logging.cloud_audit`
+  stays on that list, since not every asset feeding the row judges it.
+- *Remediation.* `gcp.bucket_public`'s fix tells the operator to declare a public bucket
+  under `intent.exposed_on_purpose`, whose `resource` key is step 5's; until then that
+  advice cannot be followed (carried to step 5).
+- *Severity.* `gcp.bucket_public`'s `exposure` move waits for step 5's
+  `exposed_on_purpose[].resource`; until then a bucket meant to be public is reported at its
+  base.
 
 G1 has no blind development measurement: the lab's GCP part is not sealed before G1's
 first commit, and a seal made after G1's code exists is not blind for G1 (decided
@@ -559,13 +700,13 @@ GCP. The token exchange stays on `oauth2.googleapis.com` under provider `"google
 | `gcp.instances` | `GET compute.googleapis.com/compute/v1/projects/{project}/aggregated/instances?returnPartialSuccess=true` | `maxResults` 500, `pageToken` | per scope: `name`, `zone`, `status`, `tags.items`, `networkInterfaces[].network`, `networkInterfaces[].accessConfigs[].natIP`, `…type`, `networkInterfaces[].ipv6AccessConfigs[].externalIpv6`, `…type`, `serviceAccounts[].email`, `serviceAccounts[].scopes`; the scope's `warning.code`; `unreachables` | `compute.instances.list` (*unconfirmed* for this call) | [9] |
 | `gcp.forwarding_rules` | `GET compute.googleapis.com/compute/v1/projects/{project}/aggregated/forwardingRules?returnPartialSuccess=true` | as above | per scope: `name`, `loadBalancingScheme`, `IPProtocol`, `portRange`, `ports`, `allPorts`, the scope's `warning.code`; `unreachables` | `compute.forwardingRules.list` (*unconfirmed* for this call) | [9] |
 | `gcp.sql_instances` | `GET sqladmin.googleapis.com/v1/projects/{project}/instances` | `maxResults` up to 1000, `pageToken` | `name`, `instanceType`, `settings.ipConfiguration.ipv4Enabled`, `….authorizedNetworks[].value`, `….sslMode`, `….requireSsl`, `….privateNetwork`, `settings.backupConfiguration.enabled`, `….pointInTimeRecoveryEnabled`, `settings.deletionProtectionEnabled` | `cloudsql.instances.list` | [10] |
-| `gcp.buckets` | `GET storage.googleapis.com/storage/v1/b?project={project}&projection=full` | `maxResults` 200 with `full`, `pageToken` | `name`, `iamConfiguration.uniformBucketLevelAccess.enabled`, `iamConfiguration.publicAccessPrevention`, `versioning.enabled`, `retentionPolicy.retentionPeriod`, `retentionPolicy.isLocked`, `softDeletePolicy.retentionDurationSeconds`, `acl[].entity`, `defaultObjectAcl[].entity` | `storage.buckets.list`; `projection=full` *unconfirmed* | [11] [13] |
+| `gcp.buckets` | `GET storage.googleapis.com/storage/v1/b?project={project}&projection=full` | `maxResults` 200 with `full`, `pageToken` | `name`, `iamConfiguration.uniformBucketLevelAccess.enabled`, `iamConfiguration.publicAccessPrevention`, `versioning` (whole: `enabled`), `retentionPolicy` (whole: `retentionPeriod`, `isLocked`, `effectiveTime`), `softDeletePolicy.retentionDurationSeconds`, `acl[].entity`, `defaultObjectAcl[].entity` | `storage.buckets.list`; `projection=full` *unconfirmed* | [11] [13] |
 | `gcp.bucket_iam` | `GET storage.googleapis.com/storage/v1/b/{bucket}/iam?optionsRequestedPolicyVersion=3` | none | `bindings[].role`, `bindings[].members`, `bindings[].condition.expression` | `storage.buckets.getIamPolicy` | [12] |
 | `gcp.service_accounts` | `GET iam.googleapis.com/v1/projects/{project}/serviceAccounts` | `pageSize` 100, `pageToken` | `email`, `disabled` | `iam.serviceAccounts.list` | [8] |
 | `gcp.service_account_keys` | `GET iam.googleapis.com/v1/projects/{project}/serviceAccounts/{email}/keys?keyTypes=USER_MANAGED` | none | `keys[].name`, `keyType`, `keyOrigin`, `validAfterTime`, `validBeforeTime`, `disabled` | `iam.serviceAccountKeys.list` | [8] |
 | `gcp.logging_sinks` | `GET logging.googleapis.com/v2/projects/{project}/sinks` | `pageSize`, `pageToken`; maximum *unconfirmed* | `sinks[].name`, `disabled`, `filter`, `exclusions[].name`, `….filter`, `….disabled` | `logging.sinks.list` | [18] [19] |
 | `gcp.logging_exclusions` | `GET logging.googleapis.com/v2/projects/{project}/exclusions` | `pageSize`, `pageToken`; maximum *unconfirmed* | `exclusions[].name`, `….filter`, `….disabled` | `logging.exclusions.list` | [18] |
-| `gcp.org_policy_pap` | `GET orgpolicy.googleapis.com/v2/projects/{project}/policies/storage.publicAccessPrevention:getEffectivePolicy` | none | `spec.rules[].enforce` | `orgpolicy.policies.get` (optional role) | [16] [17] |
+| `gcp.org_policy_pap` | `GET orgpolicy.googleapis.com/v2/projects/{project}/policies/storage.publicAccessPrevention:getEffectivePolicy` | none | `spec.rules[].enforce`, whether `spec.rules[].condition` is present (none of its text) | `orgpolicy.policies.get` (optional role) | [16] [17] |
 
 Kept fields are what a rule reads: the projection is set by the gate for every GCP op, never by a collector. A field outside
 the list never reaches redaction, the audit log or the evidence file; the kept fields are
@@ -595,17 +736,23 @@ field, redacted as every kept field is; its destination and writer identity are 
 
 **Recognized absence is a table, not a JSON default.** A field the provider omits when
 false or empty is pinned per field, with its document; every field not in the table is
-unknown when absent and the rule abstains. The bucket and Cloud SQL rows below are proposed:
-no input cites a provider document for any of them, so each is confirmed against the
-provider's document and a live response before it counts. Proto3 JSON drops false and empty
-values, which is how "unknown" becomes "pass" if this is not pinned.
+unknown when absent and the rule abstains. The Cloud SQL row below is proposed: no input
+cites a provider document for it, so it is confirmed against the provider's document and a
+live response before it counts. The bucket, sink and exclusion rows were decided on
+2026-12-08 from the proto3 JSON mapping, as the `disabled` rows were, and stay on the live
+test's list to confirm. Proto3 JSON drops false and empty
+values, which is how "unknown" becomes "pass" if this is not pinned. A present value of
+another shape is never absence: it stays unknown. A sink's or an exclusion's absent
+`filter` is not in the table: on a sink it means every log, a semantic default.
 
 | Absent field | Means | Document |
 |---|---|---|
 | a service account's `disabled` | the account is not disabled | Google's proto3 JSON mapping, which leaves out a field holding its default value (decided 2026-12-08); to confirm in the live test |
 | a key's `disabled` | the key is not disabled | as above; to confirm in the live test |
-| a bucket's `versioning` | versioning is off | to pin: [11] and a live response |
-| a bucket's `retentionPolicy` | no retention policy | to pin: [11] and a live response |
+| a bucket's `versioning` | versioning is off | the proto3 JSON mapping, as above (decided 2026-12-08); to confirm in the live test against [11] |
+| a bucket's `retentionPolicy` | no retention policy | as above (decided 2026-12-08); to confirm in the live test against [11] |
+| a log sink's `disabled` | the sink is enabled | as above (decided 2026-12-08); to confirm in the live test against [18] |
+| a log exclusion's `disabled`, on a sink or at project level | the exclusion is enabled | as above (decided 2026-12-08); to confirm in the live test against [18] |
 | `settings.ipConfiguration.authorizedNetworks` where `ipConfiguration` is present | no authorized network | to pin: [10] and a live response |
 
 With `disabled` in the table, `gcp.sa_key_user_managed` fires on an active user-managed key
@@ -615,8 +762,9 @@ the rule abstains (`unavailable:gcp_evidence`) for that account.
 
 *To pin in the live test before the rule that needs it can disprove:* whether a Cloud
 SQL instance with no public address returns `ipv4Enabled: false` or omits it; whether a
-firewall rule and a sink return `disabled: false` or omit it, and, to confirm the table's rows,
-that a service account and a key omit it when false;
+firewall rule returns `disabled: false` or omits it, and, to confirm the table's rows,
+that a service account, a key, a sink and an exclusion omit `disabled` when false and a
+bucket omits `versioning` and `retentionPolicy` when off;
 and whether `backupConfiguration.enabled`, `sslMode` and `softDeletePolicy` are returned
 when off or default. Until a field is in the table, its absence abstains. A Cloud SQL
 instance with no `backupConfiguration` is unknown, never "backups off".
@@ -791,10 +939,10 @@ a `data.matters_most` declaration and raises nothing.
 | Raises | `data.matters_most` on the project's cloud root (capped at high). No collector raise; no `contradiction` source exists for a resource |
 | Exposure | yes: `intent.exposed_on_purpose[].resource` naming the bucket lowers it to `info` ([engagement.md](engagement.md), "Severity in context") |
 | Subject | `gcp:<project>/buckets/<name>` |
-| Reads | `gcp.buckets` (the bucket's IAM settings, `acl`, `defaultObjectAcl`), `gcp.bucket_iam`, the project's `parent` (`gcp.root_project`), and on a project with an organization parent `gcp.org_policy_pap` |
-| Fires | a binding in the bucket's IAM policy grants any role to `allUsers` or `allAuthenticatedUsers`, or the bucket ACL or default object ACL has an entity for either, **and** public access prevention is not in force. Not in force: the bucket says `inherited` and the project has no organization, or the effective policy is read and not enforced. The excerpt names the role and what it allows ("read objects", "list object names", "write and delete objects"); a role not recognized fires with "what this role allows was not recognized". `allAuthenticatedUsers` is worded "anyone with any Google account, not only your users" |
-| Disproved | no public member in the bucket's IAM, bucket ACL or default object ACL, on reads that were complete and recognized (bucket ACLs show in bucket IAM as the legacy bucket roles [13], and the ACL fields are read too); **or** a public binding exists but public access prevention is `enforced`, on the bucket or by the effective policy, and the readout says "the public binding has no effect; remove it" |
-| Abstains | the bucket says `inherited`, it has an organization parent, and the effective policy was not read or not recognized (`unavailable:public_access_prevention`, with the remediation line naming the role that grants the read: "Credentials"); the IAM read failed; the ACL fields were not returned (it then fires on IAM evidence only and is never disproved); a conditional binding not interpreted; a bucket missing from an incomplete bucket list |
+| Reads | `gcp.buckets` (the bucket's IAM settings, `acl`, `defaultObjectAcl`), `gcp.bucket_iam`, the policies of the levels above the bucket (`gcp.project_iam`, and under an organization root `gcp.folder_iam` and `gcp.organization_iam`), the project's `parent` (`gcp.root_project`), and on a project with an organization parent `gcp.org_policy_pap` |
+| Fires | a binding in the bucket's IAM policy grants any role to `allUsers` or `allAuthenticatedUsers`, or the bucket ACL or default object ACL has an entity for either, or a level above (project, folder, organization) grants either a storage role of the bucket-role table (the excerpt names the level), **and** public access prevention is not in force. Not in force: the bucket says `inherited` and the project has no organization, or the effective policy is read and not enforced. The excerpt names the role and what it allows ("read objects", "list object names", "write and delete objects"); a role not recognized fires with "what this role allows was not recognized". `allAuthenticatedUsers` is worded "anyone with any Google account, not only your users" |
+| Disproved | no public member in the bucket's IAM, bucket ACL or default object ACL, on reads that were complete and recognized (bucket ACLs show in bucket IAM as the legacy bucket roles [13], and the ACL fields are read too), **and** every level above the bucket in scope (its project, and under an organization root each folder and the organization) read whole, with no member scheck does not recognise, granting no public member a role that may reach objects; **or** public access prevention is `enforced`, on the bucket or by the effective policy: with a public binding the readout says "the public binding has no effect; remove it", and with a read missing it rests on prevention alone |
+| Abstains | the bucket says `inherited`, it has an organization parent, and the effective policy was not read or not recognized (`unavailable:public_access_prevention`, with the remediation line naming the role that grants the read: "Credentials"); the IAM read failed; the ACL fields were not returned (it then fires on IAM evidence only and is never disproved); a conditional binding not interpreted; a level above not read whole (its read's reason; `unavailable:inherited_policy_not_read` above a project root), or granting a public member a role not recognized as reaching objects or not; a bucket missing from an incomplete bucket list |
 | Standing gaps | `unavailable:object_acls` on a bucket without uniform bucket-level access [14]: objects may be public through object ACLs, which are not read; with uniform access on, the ACL list is empty and recognized as such |
 | Declarations read | `intent.exposed_on_purpose[].resource` (`ReadsDeclarations`) |
 | Decoys | a website bucket declared public (D-GCP-01): `info`. A bucket under a secure-by-default organization with public access prevention enforced never fires |
@@ -803,8 +951,9 @@ a `data.matters_most` declaration and raises nothing.
 | Not observed | what the bucket holds (a public website bucket that also holds `backups/`, lab X-07, needs an object listing, which is not read) |
 
 *Effective policy.* `getEffectivePolicy` returns the merged, evaluated policy [16]. Only
-a rule with `enforce: true` is recognized as enforced. What an effective policy with no
-`rules` means (not enforced, or the default) is *unconfirmed: to verify in the live test*;
+a rule with `enforce: true` and no `condition` is recognized as enforced; a rule with a
+`condition` may not apply to the project, and is not read (only its presence is kept). What
+an effective policy with no `rules` means (not enforced, or the default) is *unconfirmed: to verify in the live test*;
 until then it is not recognized and the rule abstains. A project with no organization
 parent has no organization policy to read, and an `inherited` bucket there is not
 protected.

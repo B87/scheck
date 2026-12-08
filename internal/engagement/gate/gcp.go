@@ -57,6 +57,19 @@ const (
 	gcpForwardingRulesURL = "https://compute.googleapis.com/compute/v1/projects/{project}/aggregated/forwardingRules?maxResults=500&returnPartialSuccess=true&pageToken={page_token}"
 	gcpSQLInstancesURL    = "https://sqladmin.googleapis.com/v1/projects/{project}/instances?pageToken={page_token}"
 
+	// The storage and logging reads of step 4 (docs/spec/gcp-collector.md,
+	// "Reads and projections"): a project's buckets, whose kept names admit
+	// that project's bucket policy reads; one bucket's IAM policy, a GET
+	// (no new POST class); the project's log sinks and exclusions; and the
+	// effective organization policy of public access prevention, read with
+	// an optional role. A bucket page is 100 items, not 200: a page of full
+	// bucket objects, ACLs included, stays under the 1 MiB read cap.
+	gcpBucketsURL      = "https://storage.googleapis.com/storage/v1/b?project={project}&projection=full&maxResults=100&pageToken={page_token}"
+	gcpBucketIAMURL    = "https://storage.googleapis.com/storage/v1/b/{bucket}/iam?optionsRequestedPolicyVersion=3"
+	gcpSinksURL        = "https://logging.googleapis.com/v2/projects/{project}/sinks?pageToken={page_token}"
+	gcpExclusionsURL   = "https://logging.googleapis.com/v2/projects/{project}/exclusions?pageToken={page_token}"
+	gcpOrgPolicyPAPURL = "https://orgpolicy.googleapis.com/v2/projects/{project}/policies/storage.publicAccessPrevention:getEffectivePolicy"
+
 	gcpWalkProjects = "projects"
 	gcpWalkFolders  = "folders"
 )
@@ -74,6 +87,10 @@ var (
 	// it: a user-managed account's, the default compute account's and the
 	// App Engine default's alike.
 	gcpServiceAccountRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]{0,120}\.gserviceaccount\.com$`)
+	// gcpBucketRE is a Cloud Storage bucket name as Google allows it:
+	// lowercase letters, digits, dashes, underscores and dots, starting and
+	// ending with a letter or digit.
+	gcpBucketRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$`)
 	// gcpLegacyReasonRE is an older-shape reason (Cloud Storage, Compute).
 	gcpLegacyReasonRE = regexp.MustCompile(`^[a-zA-Z]{1,40}$`)
 )
@@ -118,6 +135,9 @@ type gcpSession struct {
 	// accounts are the service accounts each project's current list read
 	// returned, by project: only these are admitted to the key list.
 	accounts map[string]map[string]bool
+	// buckets are the buckets each project's current list read returned,
+	// by project: only these are admitted to the bucket policy read.
+	buckets map[string]map[string]bool
 }
 
 type listState int
@@ -131,7 +151,7 @@ const (
 // unbind forgets the binding and everything the walk admitted.
 func (s *gcpSession) unbind() {
 	s.bound, s.number, s.state = false, "", ""
-	s.projects, s.folders, s.lists, s.accounts = nil, nil, nil, nil
+	s.projects, s.folders, s.lists, s.accounts, s.buckets = nil, nil, nil, nil, nil
 }
 
 // dropAuth forgets authentication and binding together.
@@ -182,13 +202,15 @@ func gcpAsset(asset string) (project, org string, ok bool) {
 
 // gcpResource is a parameter the gate admits from its session rather than
 // from the subject: a hierarchy parent, which only a walk list takes; a
-// folder, from the walk; a service account, from its project's list.
+// folder, from the walk; a service account or a bucket, from its project's
+// list.
 func (c *compiled) gcpResource(name string) bool {
 	if c.Auth != GCPADC {
 		return false
 	}
 	t := c.types[name].Type
-	return name == "parent" && t == GCPParent || name == "folder" && t == GCPFolder || name == "service_account" && t == GCPServiceAccount
+	return name == "parent" && t == GCPParent || name == "folder" && t == GCPFolder || name == "service_account" && t == GCPServiceAccount ||
+		name == "bucket" && t == GCPBucket
 }
 
 // checkGCPOp holds a GCP op to the shape the binding admits: a GET of a
@@ -201,7 +223,7 @@ func (c *compiled) gcpResource(name string) bool {
 // goes through it.
 func (c *compiled) checkGCPOp() error {
 	gcpParam := slices.ContainsFunc(c.Params, func(p Param) bool {
-		return p.Type == GCPProject || p.Type == GCPOrganization || p.Type == GCPParent || p.Type == GCPFolder || p.Type == GCPServiceAccount
+		return p.Type == GCPProject || p.Type == GCPOrganization || p.Type == GCPParent || p.Type == GCPFolder || p.Type == GCPServiceAccount || p.Type == GCPBucket
 	})
 	if c.Auth != GCPADC {
 		switch {
@@ -237,13 +259,15 @@ func (c *compiled) checkGCPOp() error {
 			want = "folder"
 		case GCPServiceAccount:
 			want = "service_account"
+		case GCPBucket:
+			want = "bucket"
 		case Cursor:
 			want = "page_token"
 		default:
-			return errors.New("a GCP read takes only project, organization, parent, folder, service_account and page_token parameters")
+			return errors.New("a GCP read takes only project, organization, parent, folder, service_account, bucket and page_token parameters")
 		}
 		if name != want || p.Optional != (p.Type == Cursor) {
-			return errors.New("a GCP read's parameters are project, organization, parent, folder, service_account and an optional page_token")
+			return errors.New("a GCP read's parameters are project, organization, parent, folder, service_account, bucket and an optional page_token")
 		}
 	}
 	switch c.Subject {
@@ -252,7 +276,7 @@ func (c *compiled) checkGCPOp() error {
 			return errors.New("a GCP project read names its project and nothing else")
 		}
 	case gcpPrefix + gcpOrgPrefix + "{organization}":
-		if c.types["organization"].Type != GCPOrganization || c.types["project"].Type != 0 || c.types["service_account"].Type != 0 {
+		if c.types["organization"].Type != GCPOrganization || c.types["project"].Type != 0 || c.types["service_account"].Type != 0 || c.types["bucket"].Type != 0 {
 			return errors.New("a GCP organization read names its organization")
 		}
 	default:
@@ -265,6 +289,12 @@ func (c *compiled) checkGCPOp() error {
 	}
 	if _, account := c.types["service_account"]; account != (c.URL == gcpKeysURL) {
 		return errors.New("only the key list names a service account")
+	}
+	// A bucket is read only by its policy read, admitted from its project's
+	// current bucket list (docs/spec/gcp-collector.md, "Admission of
+	// parameters").
+	if _, bucket := c.types["bucket"]; bucket != (c.URL == gcpBucketIAMURL) {
+		return errors.New("only the bucket policy read names a bucket")
 	}
 	if c.Post != "" {
 		// The class's URLs are checked in checkDeclaration; a policy read
@@ -285,6 +315,8 @@ func (c *compiled) checkGCPOp() error {
 		case key == "keyTypes" && values[0] == "USER_MANAGED" && c.URL == gcpKeysURL:
 		case key == "maxResults" && (values[0] == "500" && (c.URL == gcpFirewallsURL || c.URL == gcpForwardingRulesURL) || values[0] == "100" && c.URL == gcpInstancesURL):
 		case key == "returnPartialSuccess" && values[0] == "true" && (c.URL == gcpInstancesURL || c.URL == gcpForwardingRulesURL):
+		case c.URL == gcpBucketsURL && (key == "project" && values[0] == "{project}" || key == "projection" && values[0] == "full" || key == "maxResults" && values[0] == "100"):
+		case c.URL == gcpBucketIAMURL && key == "optionsRequestedPolicyVersion" && values[0] == "3":
 		default:
 			return errors.New("unsupported GCP query selector")
 		}
@@ -310,10 +342,16 @@ func (c *compiled) checkGCPOp() error {
 	}
 	_, parent := c.types["parent"]
 	_, cursor := c.types["page_token"]
-	projectList := slices.Contains([]string{gcpFirewallsURL, gcpInstancesURL, gcpForwardingRulesURL, gcpSQLInstancesURL}, c.URL)
+	// A project's lists of a kind, each with the array its page holds.
+	items, projectList := map[string]string{gcpFirewallsURL: "items", gcpInstancesURL: "items", gcpForwardingRulesURL: "items", gcpSQLInstancesURL: "items",
+		gcpBucketsURL: "items", gcpSinksURL: "sinks", gcpExclusionsURL: "exclusions"}[c.URL]
 	if c.List == nil {
 		if parent || cursor || c.URL == gcpAccountsURL || c.URL == gcpKeysURL || projectList {
 			return errors.New("only a GCP list takes a parent or a cursor, and the service account and key reads are lists")
+		}
+		// A bucket's policy is one object, kept to its bindings.
+		if c.URL == gcpBucketIAMURL && (len(c.Keep) == 0 || slices.ContainsFunc(c.Keep, func(f string) bool { return !strings.HasPrefix(f, "bindings.") })) {
+			return errors.New("the bucket policy read keeps its bindings only")
 		}
 		return nil
 	}
@@ -331,9 +369,10 @@ func (c *compiled) checkGCPOp() error {
 		return errors.New("only the aggregated Compute lists read scopes, and they and the Cloud SQL list read the provider's warnings, as declared")
 	}
 	if projectList {
-		if parent || l.Kind != KindOther || l.Items != "items" || !slices.Contains(c.Keep, "name") || c.Subject != gcpPrefix+"{project}" {
-			return errors.New("a project's Compute or Cloud SQL list reads items of a project, each kept with its name, and takes no parent")
+		if parent || l.Kind != KindOther || l.Items != items || !slices.Contains(c.Keep, "name") || c.Subject != gcpPrefix+"{project}" {
+			return errors.New("a project's Compute, Cloud SQL, Cloud Storage or Logging list reads its items of a project, each kept with its name, and takes no parent")
 		}
+		c.gcpBuckets = c.URL == gcpBucketsURL
 		if l.Next == nil || l.Next.Param != "page_token" || l.Next.Field != "nextPageToken" || l.MaxPages < 1 || l.MaxPages > 10 {
 			return errors.New("a GCP list pages by pageToken, at most 10 pages")
 		}
@@ -525,6 +564,13 @@ func (g *Gate) attachGCP(ctx context.Context, p *pending) *halt {
 		}
 		s.lists[p.op.gcpWalk+"|"+p.b.params["parent"]] = listReading
 	}
+	if p.op.gcpBuckets && p.r.NextOf == "" {
+		// A new read of the list: only what it returns is current.
+		if s.buckets == nil {
+			s.buckets = map[string]map[string]bool{}
+		}
+		s.buckets[p.b.params["project"]] = map[string]bool{}
+	}
 	if p.op.gcpAccounts && p.r.NextOf == "" {
 		// A new read of the list: only what it returns is current.
 		if s.accounts == nil {
@@ -569,6 +615,9 @@ func (s *gcpSession) admit(p *pending) *halt {
 	// (docs/spec/gcp-collector.md, "Admission of parameters").
 	if account, named := p.b.params["service_account"]; named && !s.accounts[project][account] {
 		return refused("tenant_binding", "the service account was not returned by this project's current service account list")
+	}
+	if bucket, named := p.b.params["bucket"]; named && !s.buckets[project][bucket] {
+		return refused("tenant_binding", "the bucket was not returned by this project's current bucket list")
 	}
 	if !s.org {
 		if project != s.root {
@@ -696,6 +745,16 @@ func (g *Gate) gcpRead(r Request, a admitted, doc any) ([]byte, string, []policy
 func (g *Gate) gcpWalked(r Request, a admitted, kept []any, pop *Population) bool {
 	op := a.b.op
 	s := g.gcp[r.Asset]
+	if s != nil && op.gcpBuckets {
+		set := s.buckets[a.b.params["project"]]
+		for _, it := range kept {
+			// A redacted or unfamiliar name admits nothing.
+			if name := scalarAt(it, "name"); gcpBucketRE.MatchString(name) && set != nil {
+				set[name] = true
+			}
+		}
+		return true
+	}
 	if s != nil && op.gcpAccounts {
 		set := s.accounts[a.b.params["project"]]
 		for _, it := range kept {
@@ -822,6 +881,11 @@ func gcpPermission(op string) string {
 		"gcp.instances":            "compute.instances.list",
 		"gcp.forwarding_rules":     "compute.forwardingRules.list",
 		"gcp.sql_instances":        "cloudsql.instances.list",
+		"gcp.buckets":              "storage.buckets.list",
+		"gcp.bucket_iam":           "storage.buckets.getIamPolicy",
+		"gcp.logging_sinks":        "logging.sinks.list",
+		"gcp.logging_exclusions":   "logging.exclusions.list",
+		"gcp.org_policy_pap":       "orgpolicy.policies.get",
 	}[op]; ok {
 		return p
 	}

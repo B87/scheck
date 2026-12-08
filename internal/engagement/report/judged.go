@@ -575,6 +575,10 @@ func (b *builder) judgedRow(area finding.Area, assets []AssetInput) Row {
 			}
 			if plan != nil && len(a.Judged) > 0 {
 				some = b.planCoverage(&row, a, *plan) || some
+			} else if a.Collector == "workspace" && len(a.Judged) > 0 {
+				// A judged Workspace tenant in a row another collector's
+				// plan judges (logging beside a GCP root): its limits there
+				// are the area's fixed list, printed once, as in areaRow.
 			} else {
 				controls := "Workspace account controls"
 				if a.Collector == "gcp" {

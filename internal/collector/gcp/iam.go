@@ -94,7 +94,8 @@ func RuleIDs() []string {
 	return []string{IDPublicAdminBinding, IDPublicBinding, IDSAOwner, IDSAEditor,
 		finding.IDIdentityUnexpectedAdmin, finding.IDIdentityUnattributedAdmin, finding.IDIdentityExternalAdmin,
 		IDPersonalAccountMember, IDProjectWithoutOrganization, IDSAKeyUserManaged,
-		IDFirewallAdminPortOpen, IDFirewallDBPortOpen, IDSQLPublicAuthorizedNetworks, IDSQLSSLNotRequired, IDSQLBackupsDisabled}
+		IDFirewallAdminPortOpen, IDFirewallDBPortOpen, IDSQLPublicAuthorizedNetworks, IDSQLSSLNotRequired, IDSQLBackupsDisabled,
+		IDBucketPublic, IDBackupBucketUnprotected, IDAuditExemptedMember, IDAuditLogsExcluded, IDDataAccessLogsOff}
 }
 
 // Person is a declared person as the IAM rules read them: a handle, the
@@ -124,6 +125,11 @@ type Context struct {
 	// Backups are where data.backups says the backups are, as written:
 	// shown in gcp.sql_backups_disabled's excerpt, never a disproval.
 	Backups []string
+	// BackupResources are the buckets and Cloud SQL instances
+	// data.backups[].resource names, in any project:
+	// gcp.backup_bucket_unprotected judges the buckets under the root, and
+	// Plan reads their projects first after data.matters_most.
+	BackupResources []BackupResource
 }
 
 func (c Context) zone() *time.Location {
@@ -397,6 +403,9 @@ func Judge(e Evidence, asset string, c Context) []finding.Judgment {
 	fw, _ := firewallJudgments(e, asset, c)
 	out = append(out, fw...)
 	out = append(out, sqlJudgments(e, asset, c)...)
+	out = append(out, bucketJudgments(e, asset, c, lv)...)
+	out = append(out, backupJudgments(e, asset, c)...)
+	out = append(out, auditJudgments(e, asset, c, lv)...)
 	return out
 }
 
@@ -887,6 +896,18 @@ func Notes(e Evidence, asset string, c Context) []Note {
 	_, fwNotes := firewallJudgments(e, asset, c)
 	for _, n := range fwNotes {
 		note(n)
+	}
+	// The storage readout: buckets nobody declared as holding backups are
+	// counted, never judged (docs/spec/gcp-collector.md, "Declared
+	// backups"): an absent setting reads as off by the recognized-absence
+	// table, and a setting not recognized is not counted.
+	if n, atLeast := undeclaredUnprotected(e, c); n > 0 {
+		count := plural(n, "bucket")
+		if atLeast {
+			count = "At least " + count
+		}
+		verb := map[bool]string{true: "has", false: "have"}[n == 1 && !atLeast]
+		note(fmt.Sprintf("%s %s neither versioning nor a retention policy; none of them was declared as holding backups, so none was judged.", count, verb))
 	}
 	return out
 }

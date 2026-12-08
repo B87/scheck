@@ -1108,6 +1108,13 @@ func (v *validator) references() {
 	for i, b := range v.f.Data.Backups {
 		key := fmt.Sprintf("data.backups[%d]", i)
 		v.required(key+".where", b.Where)
+		if b.Resource != "" {
+			// A locator outside scope is a declaration, kept and reported as
+			// such; one scheck cannot parse exits 3 here, before any contact.
+			if _, err := parseCloudResource(b.Resource, "buckets", "sql"); err != nil {
+				v.fail(key+".resource", "%s", err.Error())
+			}
+		}
 	}
 }
 
@@ -1356,6 +1363,12 @@ func words(kind string) string {
 		return "firewall rule"
 	case "sql_instance":
 		return "Cloud SQL instance"
+	case "bucket":
+		return "storage bucket"
+	case "audit_exemption":
+		return "audit log exemption"
+	case "log_route":
+		return "log sink or exclusion"
 	}
 	return strings.ReplaceAll(kind, "_", " ")
 }
