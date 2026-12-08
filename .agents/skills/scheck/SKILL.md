@@ -234,9 +234,34 @@ credential-dependent visibility. Reused-read notes give the original observation
 time and say current access was not validated. Follow the inventory notes on a
 shortfall to distinguish retained reads from missing reads; missing Members
 permission asks for owner authorization and then resume.
-A declared root of an unbuilt kind (such as GCP) is reported as
+A declared root of an unbuilt kind (such as a network root) is reported as
 `collector_not_built` and the run exits 2. Tell the user what was not assessed, never
-that it is fine.
+that it is fine. A GCP root's IAM is judged in this build (public grants on projects, folders
+and the organization, Owner and Editor on service accounts and people, personal Google
+accounts, a project with no organization, long-lived service account keys), and so are its
+firewall rules, Cloud SQL instances, storage buckets readable by anyone, the buckets
+`data.backups[].resource` names (versioning or a retention policy; other buckets are only
+counted in the readout) and its audit log settings (exempted members, exclusions that drop
+Data Access logs, Data Access logs off), under Cloud configuration, Identity and access, Data
+stores and backups, and Logging. Many of these abstain until Google's handling of absent
+fields is pinned: `unavailable:gcp_evidence`, `unavailable:public_access_prevention` (the
+organization policy was not read; it needs `roles/orgpolicy.policyViewer`),
+`unavailable:object_acls` and `unavailable:filter_not_recognized` are "not checked", never
+"fine". `identity.unexpected_admin` abstains `unavailable:admins_not_declared` where
+`access.admins` has no entry for the cloud root or project (the readout then lists who holds
+Owner and Editor, and does not say whether they should); `people[].google` carries a personal
+Google account's address so a `user:` member can be attributed. Before the reads, scheck tests
+the credential with `testIamPermissions` for each project it reads (the first 100) against a
+fixed list of 14 write and data-read permissions: relay a `gcp_credential_warning` (Google says
+the credential holds some of them; scheck sent only its declared reads) and a `gcp_credential`
+note (none observed, or not determined) as unranked notes in the header, never a finding and
+never "read-only", and suggest a dedicated credential holding only Security Reviewer and
+Browser. A `quota_project` is a scope decision for the human operator to write; an agent never
+adds one. `data.backups[].resource` and `intent.exposed_on_purpose[].resource` name a bucket as
+`gcp:<project>/buckets/<name>`. The people rules never say "nobody" over a root where a policy was not read whole, a
+project was excluded or not reached, or a member of a kind scheck does not recognise (a
+federated `principal://` identity) holds a role. A declared project its organization does
+not hold is `unavailable:not_in_organization` (exit 2).
 
 Google Workspace roots collect tenant/domain/alias, organizational-unit and user
 inventory and evaluate identity/admin rules: declared and unattributed admins,

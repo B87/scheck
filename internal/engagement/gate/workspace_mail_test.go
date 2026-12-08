@@ -475,7 +475,7 @@ func TestWorkspaceMailboxExchangeClaims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := &googleSource{kind: "service_account", issuer: "a@p.iam.gserviceaccount.com", subject: "admin@example.com", keyID: "k", key: key}
+	source := &googleSource{googleKey: &googleKey{kind: "service_account", issuer: "a@p.iam.gserviceaccount.com", keyID: "k", key: key}, subject: "admin@example.com"}
 	at := time.Unix(1791630000, 0)
 	ex, err := source.mailboxExchange(at, WorkspaceGmailForwarding, "alice@example.com", "1")
 	if err != nil || ex.user != "1" {

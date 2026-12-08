@@ -762,6 +762,9 @@ func (s *sending) workspaceResponse(resp *http.Response) (Result, *retry) {
 			s.res.end("unavailable:credential_exchange", "Google authentication did not return a usable access token. Check the selected credential setup, then retry")
 			if resp.StatusCode != http.StatusOK && code == "" {
 				s.res.Detail = googleExchangeFailure(raw)
+				if s.r.exchange.gcp {
+					s.res.Detail = gcpExchangeFailure(raw)
+				}
 				// The baseline credential was accepted: a refused optional
 				// scope is a coverage gap, never a refusal of the asset.
 				if scope := workspaceSurfaceScope(s.r.exchange.surface); scope != "" && googleScopeDenied(raw) {

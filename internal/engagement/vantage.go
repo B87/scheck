@@ -60,6 +60,9 @@ func intentInputs(res *Resolved) map[string]string {
 		entries []Exposure
 	}{{"exposed", res.Intent.ExposedOnPurpose}, {"restricted", res.Intent.NotExposed}} {
 		for _, e := range list.entries {
+			if e.URL == "" {
+				continue // a cloud resource entry is no web input
+			}
 			ref, _ := parseURL(e.URL)
 			// Only consumed reachability context refreshes the request. Reasons and
 			// acceptance changes are regraded against the retained observation.

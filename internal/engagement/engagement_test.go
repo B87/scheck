@@ -246,7 +246,7 @@ func TestValidationErrors(t *testing.T) {
 		{"mailbox missing by", minimal + "  - saas: google-workspace:example.com\nauthorization:\n  mailboxes:\n    - {asset: google-workspace:example.com, date: 2026-10-06, expires: 2026-12-01}\n", 13, "authorization.mailboxes[0].by", "is required", false},
 		{"bad date", minimal + "people:\n  carol: {kind: employee, left: 15/09/2026}\n", 11, "people.carol.left", "YYYY-MM-DD", false},
 		{"unknown handle", minimal + "access:\n  admins:\n    github:example-org: [alice]\n", 12, "access.admins.github:example-org[0]", "not a handle", false},
-		{"admins of a non-tenant", minimal + "people:\n  alice: {kind: employee}\naccess:\n  admins:\n    example.com: [alice]\n", 14, "access.admins.example.com", "not a SaaS tenant", false},
+		{"admins of a non-tenant", minimal + "people:\n  alice: {kind: employee}\naccess:\n  admins:\n    example.com: [alice]\n", 14, "access.admins.example.com", "neither a SaaS tenant nor a cloud root", false},
 		{"dangling reference", minimal + "secrets:\n  production:\n    - {store: env-file, asset: web}\n", 12, "secrets.production[0].asset", "neither an assets name nor a root", false},
 		{"unknown accepted risk", minimal + "people:\n  alice: {kind: employee}\nintent:\n  accepted_risks:\n    - {id: sshd.nope, asset: deploy@203.0.113.5, reason: r, accepted_by: alice}\n", 14, "intent.accepted_risks[0].id", "neither a catalog finding", false},
 		{"accepted risk on an id outside scope", minimal + "people:\n  alice: {kind: employee}\nintent:\n  accepted_risks:\n    - {id: sshd.password_auth_enabled, asset: \"host:198.51.100.7:22\", reason: r, accepted_by: alice}\n", 14, "intent.accepted_risks[0].asset", "canonical id of an asset under a root", false},
@@ -256,6 +256,13 @@ func TestValidationErrors(t *testing.T) {
 		{"sending and no_mail", minimal + "mail:\n  senders:\n    - {domain: example.com, service: sendgrid}\n  no_mail: [example.com]\n", 13, "mail.no_mail[0]", "also has a sender", false},
 		{"dkim selector with an underscore", minimal + "mail:\n  senders:\n    - {domain: example.com, service: sendgrid, dkim_selectors: [s_1]}\n", 12, "mail.senders[0].dkim_selectors[0]", "not a DKIM selector", false},
 		{"dkim selector label too long", minimal + "mail:\n  senders:\n    - {domain: example.com, service: sendgrid, dkim_selectors: [" + strings.Repeat("s", 64) + "]}\n", 12, "mail.senders[0].dkim_selectors[0]", "not a DKIM selector", false},
+		{"backup resource not gcp", minimal + "data:\n  backups:\n    - {where: s3, resource: aws:example/buckets/b}\n", 12, "data.backups[0].resource", "write gcp:<project-id>/<kind>/<name>", false},
+		{"backup resource missing a part", minimal + "data:\n  backups:\n    - {where: gcs, resource: gcp:example-prod/buckets}\n", 12, "data.backups[0].resource", "all three parts", false},
+		{"backup resource wildcard", minimal + "data:\n  backups:\n    - {where: gcs, resource: \"gcp:example-prod/buckets/*\"}\n", 12, "data.backups[0].resource", "wildcards", false},
+		{"backup resource bad project", minimal + "data:\n  backups:\n    - {where: gcs, resource: gcp:Prod/buckets/b1}\n", 12, "data.backups[0].resource", "not a GCP project id", false},
+		{"backup resource unknown kind", minimal + "data:\n  backups:\n    - {where: gcs, resource: gcp:example-prod/disks/d1}\n", 12, "data.backups[0].resource", "not a kind scheck knows", false},
+		{"backup resource kind not taken", minimal + "data:\n  backups:\n    - {where: gcs, resource: gcp:example-prod/firewalls/f1}\n", 12, "data.backups[0].resource", "takes only buckets and sql", false},
+		{"backup resource bad bucket", minimal + "data:\n  backups:\n    - {where: gcs, resource: gcp:example-prod/buckets/Bad_Bucket}\n", 12, "data.backups[0].resource", "not a valid buckets name", false},
 		{"not_used area", minimal + "not_used: [servers]\n", 10, "not_used[0]", "not one of", false},
 		{"ci not declared", minimal + "assets:\n  shop-repo:\n    repo: github:example-org/shop\n    ci: circleci\n", 13, "assets.shop-repo.ci", "not a tool declared", false},
 		{"empty kind, as the recon stanza writes it", minimal + "people:\n  dave: {kind: \"\", workspace: [dave@example.com]}\n", 11, "people.dave.kind", "find out: an admin nobody can name", false},
@@ -617,7 +624,10 @@ intent:
 
 func TestMailboxApprovalValidatesAndDoesNotChangeScope(t *testing.T) {
 	root := minimal + "  - saas: google-workspace:example.com\n"
-	only := root + "authorization:\n  mailboxes:\n    - {asset: google-workspace:example.com, by: CEO, date: 2026-10-06, expires: 2026-12-01, note: lab}\n"
+	// The approval's window holds today: validation warns on one that has
+	// ended or not begun by the wall clock.
+	day := func(d int) string { return time.Now().AddDate(0, 0, d).Format(time.DateOnly) }
+	only := root + "authorization:\n  mailboxes:\n    - {asset: google-workspace:example.com, by: CEO, date: " + day(-1) + ", expires: " + day(30) + ", note: lab}\n"
 	res, err := Parse("e.yaml", []byte(only), testOpts)
 	if err != nil {
 		t.Fatal(err)
@@ -655,5 +665,24 @@ func TestMailboxApprovalValidatesAndDoesNotChangeScope(t *testing.T) {
 	later, err := Parse("e.yaml", []byte(root+"authorization:\n  mailboxes:\n    - {asset: google-workspace:example.com, by: CEO, date: 2027-01-01, expires: 2027-03-01}\n"), testOpts)
 	if err != nil || len(later.Warnings) != 1 || !strings.Contains(later.Warnings[0], "starts on 2027-01-01") {
 		t.Fatalf("%v %v", err, later.Warnings)
+	}
+}
+
+// data.backups[].resource is a declaration: a bucket or Cloud SQL instance
+// in a project outside every root is kept, parsed, never refused.
+func TestBackupResourceOutsideScopeIsADeclaration(t *testing.T) {
+	file := minimal + "data:\n  backups:\n    - {where: gcs, resource: gcp:other-project/buckets/acme.backups-1}\n    - {where: dumps, resource: gcp:other-project/sql/main-db}\n    - {where: tape}\n"
+	e, err := Parse("e.yaml", []byte(file), testOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, b := range e.Data.Backups {
+		if c, ok := b.BackupResource(); ok {
+			got = append(got, c.Project+"|"+c.Kind+"|"+c.Name+"|"+c.String())
+		}
+	}
+	if strings.Join(got, " ") != "other-project|buckets|acme.backups-1|gcp:other-project/buckets/acme.backups-1 other-project|sql|main-db|gcp:other-project/sql/main-db" {
+		t.Fatal(got)
 	}
 }

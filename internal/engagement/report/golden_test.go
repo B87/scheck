@@ -123,6 +123,8 @@ func TestGoldenReports(t *testing.T) {
 		"unreachable-host":                  unreachableHost,
 		"many-findings":                     manyFindings,
 		"host-matters-most":                 hostMattersMost,
+		"gcp-project-root":                  gcpProjectRoot,
+		"gcp-organization-root":             gcpOrganizationRoot,
 		"context":                           withContext,
 		"acceptances":                       withAcceptances,
 		"resumed": func(t *testing.T) Input {

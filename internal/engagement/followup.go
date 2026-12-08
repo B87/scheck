@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/b87/scheck/internal/collector/gcp"
 	githubc "github.com/b87/scheck/internal/collector/github"
 	"github.com/b87/scheck/internal/collector/web"
 	"github.com/b87/scheck/internal/collector/workspace"
@@ -22,7 +23,7 @@ import (
 
 // gateOps are every op a run's gate declares: Scope's discovery and each
 // collector's. A follow-up row names one of them.
-var gateOps = slices.Concat(discoveryOps, web.Ops, githubc.Ops, workspace.Ops)
+var gateOps = slices.Concat(discoveryOps, web.Ops, githubc.Ops, workspace.Ops, gcp.Ops)
 
 // maxFollowUpDepth bounds the table: a row's trigger may read the answers
 // of rows above it, at most this deep.

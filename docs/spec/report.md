@@ -58,7 +58,11 @@ names recognized beyond-read OAuth grants; `github_credential` describes exact
 supported read scopes or unknown write capability. These are unranked run notes,
 not findings, and affect no severity, acceptance, coverage or exit count. Effective
 permissions remain untested; missing grant evidence is never called read-only
-([github-collector.md](github-collector.md#principal-and-resume)). Resume
+([github-collector.md](github-collector.md#principal-and-resume)). A Google Cloud root's
+credential check is the same kind of note: `gcp_credential_warning` names the write and
+data-read permissions Google says the credential holds, `gcp_credential` says none was
+observed or that write capability was not determined, never "read-only"
+([gcp-collector.md](gcp-collector.md#the-credential-check)). Resume
 wording qualifies retained evidence by whether reuse was allowed; inventory notes
 identify reused observations by their original time and say current access was not
 validated. GitHub shortfalls refer to those notes instead of claiming nothing was
@@ -550,7 +554,28 @@ the target:
 | `unavailable:credential_exchange` | Google did not issue the token this read needs |
 | `unavailable:mailbox_credential` | Google did not sign scheck in as some mailboxes |
 | `unavailable:mailbox_unavailable` | Google did not serve some mailboxes' settings |
-| `unavailable:api_disabled` | Google has not enabled the API this read needs in the credential's project |
+| `unavailable:api_disabled` | Google has not enabled the API this read needs (in the project read, or for Workspace in the credential's project) |
+| `unavailable:quota_project` | Google refused to charge the reads to a quota project; use a service account credential, see the notes ([gcp-collector.md](gcp-collector.md), "Errors") |
+| `unavailable:project_inactive` | the project is not active, so it was not read |
+| `unavailable:token_scope` | the credential's token does not cover the API this read needs |
+| `unavailable:forbidden_unrecognized` | Google refused the read for a reason scheck does not recognize; nothing is concluded from it |
+| `unavailable:not_in_organization` | the organization's whole hierarchy, as read, does not hold this project |
+| `unavailable:tenant_binding` | the provider's answer did not name the declared root, so nothing was bound or read |
+| `unavailable:gcp_evidence` | the Google Cloud evidence it needs was missing or not recognized |
+| `unavailable:gcp_inventory` | not every project of the root was read, so a check could show a problem but not rule one out |
+| `unavailable:iam_condition` | the role is granted with a condition scheck does not interpret |
+| `unavailable:group_members` | the role is held by a group, and the group's members are not read in this version |
+| `unavailable:inherited_policy_not_read` | roles granted on the folder or organization above the project were not read; someone may hold Owner there |
+| `unavailable:admins_not_declared` | `access.admins` names nobody for this cloud root or project, so an expected administrator cannot be told from an unexpected one |
+| `unavailable:people_not_declared` | no people entry names this account, or gives the details this check needs |
+| `unavailable:instance_status` | an instance's state (running or stopped) was not returned or not recognized |
+| `unavailable:shared_vpc_host` | instances use a network of a project this root does not read, whose firewall rules were not read |
+| `unavailable:external_load_balancer` | an external load balancer may forward the port to instances that have no external address; its backends are not read |
+| `unavailable:hierarchical_firewall` | organization, folder and network firewall policies, which can allow or deny traffic before or after a VPC rule, are not read in this version |
+| `unavailable:destination_ranges` | a firewall rule applies only to some destination addresses, and which instance holds which address is not read in this version |
+| `unavailable:public_access_prevention` | whether the organization policy enforces public access prevention on the bucket's project was not read or not recognized; reading it needs roles/orgpolicy.policyViewer |
+| `unavailable:object_acls` | single objects in a bucket without uniform bucket-level access may be public through their own ACLs, which are not read in this version |
+| `unavailable:filter_not_recognized` | a log filter is written in a form scheck does not read, so whether it drops or keeps audit logs was not decided |
 | `unavailable:mailbox_inactive` | the account list did not report the account active with a mailbox |
 | `unavailable:mailbox_authorization_missing` | the engagement file records no approval for signing in as mailboxes for this asset; to check forwarding, have whoever approves access to staff mailboxes approve it, add `authorization.mailboxes`, and run again |
 | `unavailable:mailbox_authorization_expired` | the approval to sign in as mailboxes has ended or has not yet started; renew the approval and update `expires`, or wait until `date`, and run again |
@@ -683,6 +708,47 @@ that SSH accepts moved left in step 3b (`accounts.empty_password_remote`); the H
 keeps `hosts.ssh_match` for the two things that rule does not read. Release markers for the other items live in
 `ROADMAP.md`, not here.
 
+**Cloud configuration, data stores and logging from 0.0.3 G1** (designed 2026-12-08, built
+in steps 1 to 5 of [ROADMAP.md](../ROADMAP.md) "G1"; an item moves left at the step whose
+rule lands, and the ids of new items are assigned in `internal/engagement/report/fixed.go`
+then). *Not built:* the not-judged items listed below beyond the organization policies are
+not on the fixed list yet, since it prints in every report and the other goldens would
+change; they are carried in the roadmap. The two lines that always print under a cloud root
+(virtual machines' contents, and projects outside the roots) are part of the cloud row's
+reason, as the report has no list of "Not checked" lines fed by a plan. The GCP collector words each cloud asset's
+coverage as a plan per area ([gcp-collector.md](gcp-collector.md#reporting-and-coverage)),
+read like every collector's plan; which areas a plan feeds comes from the asset's plan,
+not from the collector's name. The table's Cloud configuration row
+(`collector_not_built`) is the row of a report with no cloud root; a root the GCP collector read
+is marked from its plan.
+
+- *Cloud configuration* judges buckets and access granted to anyone on a project, folder or
+  organization, administrator roles held by service accounts, user-managed service account
+  keys, Cloud SQL public addresses and SSL, and firewall rules open to the internet.
+  Administrator roles held by people are judged under Identity and access and named by the
+  Cloud configuration plan as such. Its not-judged list becomes: organization policies
+  (apart from the one read that only disproves a public bucket), who can act as a service
+  account, trust from GitHub workflows to the project, secrets and SSH keys in VM metadata,
+  who can invoke Cloud Run services and Cloud Functions, access granted to anyone on
+  resources other than buckets, projects, folders and organizations, Kubernetes cluster
+  settings, API keys and who can manage billing. Disk snapshots and images leave "storage
+  buckets and disk snapshots anyone can read" and join that list.
+- *Data stores and backups* gains the sub-item "Backups of cloud databases and declared
+  backup buckets"; its not-judged list gains the data inside databases and buckets
+  (settings are read, contents never) and whether a backup restores. One readout line counts the other buckets with neither
+  versioning nor a retention policy ("N buckets have neither versioning nor a retention
+  policy; none was declared as holding backups"); they are not findings.
+- *Logging and incident readiness* gains the sub-item "Cloud audit log configuration" and
+  keeps as not judged whether anyone is alerted on what the logs show and how long logs are
+  kept; "cloud audit logs" leaves its list.
+- *Declared, not verified.* A `data.backups[].resource` has three outcomes: verified to
+  exist (the bucket is in a complete bucket list of its project), outside scope, or not
+  found (not in a complete list).
+- *Always under "Not checked":* virtual machines' contents were not read unless the VM is
+  also a host you listed; projects outside the roots were not read; for a project root with a
+  parent, the roles and audit settings granted on the folder or organization above it
+  were not read.
+
 **The lists are fixed, whatever rules are built** (contract from E9 step 2). Each row's
 sub-items come from the practitioner's list for the area, not from the rules that exist,
 so a reader can tell *checked* from *checked thinly*. The right-hand column is the
@@ -712,6 +778,16 @@ that is not renamed when its words change.
   fixed logging list replaces it. A collector's free-text limit carries no fixed id and may
   still overlap an item (Workspace forwarding, GitHub OIDC); deferred in the roadmap. An
   "inventory only" limit is added only for an inventory that was read.
+
+- *Built for one provider.* An item whose rule lands for one provider of an area, while
+  another provider the area names has none, stays in `fixed.go`; a collector's coverage plan
+  names it in `Builds`, and a row leaves it off only when every asset feeding the row judges
+  it (`builtFixed`). The GCP plan (0.0.3 G1 step 2) builds `cloud.admin_people`,
+  `cloud.admin_service_accounts` and `cloud.keys`, so a report with a judged GCP root does
+  not list them under Cloud configuration, and a report without one still does. A cloud
+  root, or a project read with it, whose collector judged other areas says "no GCP rule for
+  this area is built in this version" on the rows it feeds without a plan (data, logging),
+  never "inventory only".
 
 An item moves left only when a rule for it lands, and a golden pins each row.
 
@@ -801,6 +877,12 @@ departed person's write access is reported but not raised as access to productio
 repository's permissions were asked for it. Declare the repositories that deploy to
 production to judge it." (built, E9 step 8). It is the after-the-fact counterpart of
 Plan's not-judged sentence, and it changes no mark and no exit code.
+
+**A collector's group with nothing to judge.** A sub-item of a collector's coverage plan
+marked not applicable carries, when the collector words one, the same optional `detail`
+string saying what it read whole and found none of (for a GCP root whose Cloud SQL lists
+were all read whole and empty: "Google listed no Cloud SQL instance in <the project p | n
+projects>."); the text prints it on the area row. It changes no mark and no exit code.
 
 **The external, email and web rows, in this build.** A domain root the web
 collector read feeds these rows; a URL root feeds external, web and secrets coverage.
@@ -937,8 +1019,8 @@ context").
 **Context notes** (built, E9 step 5b). A note that a declaration
 reached nothing or that the evidence contradicts one ([engagement.md](engagement.md),
 "Context notes") prints under "Notes for the readout" as "*source*: *detail*" and in `notes` in JSON
-as `{kind, source, detail}`, `kind` one of `context_workspace_domain`, `context_deploys_to`
-and `context_not_used`. It has no id, no severity and no effect on the exit code. A
+as `{kind, source, detail}`, `kind` one of `context_workspace_domain`, `context_deploys_to`,
+`context_not_used` and (0.0.3 G1 step 5) `context_backups`. It has no id, no severity and no effect on the exit code. A
 `context_not_used` note also goes onto its area's row as `context_notes` in JSON and
 prints under it as "  Note: *detail*"; a row with one is never folded into "Not
 requested". Whether the row is *not applicable* is decided by findings alone ("Coverage").
@@ -966,7 +1048,7 @@ one id graded differently.
 |---|---|
 | `key` | `{id, asset, subject}`: the join key for acceptance, grouping and comparing runs |
 | `asset_name`, `bound_id` | the `assets` name; for a name found under a domain root and not declared, the name; else the id. The bound id or null. The asset beside it carries `bound_id_source`: `machine_id` (a host's machine identifier), `provider_id` (a tenant's own id) or `hostname` (the fallback for a host whose identifier was unreadable, truncated or hidden by a redaction rule); only the first two name an identity across runs |
-| `subject` | `{kind, key, label, provider_id?, person?}`. `kind` is declared per finding definition (`account`, `org_unit`, `group`, `deploy_key`, `token`, `principal`, `oauth_app`, `service`, `repository`, `workflow`, `branch`, `webhook`, `invitation`, `secret_location`, `dependency_alert`, `dns_name`, `dns_record`, `url`, `origin`, `mail_domain`, `dkim_selector`, `spf_mechanism`, `mail_forward`, `package`, `declaration`). `key` is short and typable, what `accepted_risks[].subject` takes; `label` is what a human needs to recognise it, built only from fields rules read; `provider_id` survives a rename; `person` is the `people` handle when attributed |
+| `subject` | `{kind, key, label, provider_id?, person?}`. `kind` is declared per finding definition (`account`, `org_unit`, `group`, `deploy_key`, `token`, `principal`, `oauth_app`, `service`, `repository`, `workflow`, `branch`, `webhook`, `invitation`, `secret_location`, `dependency_alert`, `dns_name`, `dns_record`, `url`, `origin`, `mail_domain`, `dkim_selector`, `spf_mechanism`, `mail_forward`, `package`, `declaration`, and for GCP `cloud_level`, `cloud_member`, `service_account`, `firewall`, `sql_instance`). `key` is short and typable, what `accepted_risks[].subject` takes; `label` is what a human needs to recognise it, built only from fields rules read; `provider_id` survives a rename; `person` is the `people` handle when attributed |
 | `id`, `title` | `id` is the join key into `scheck explain` |
 | `area` | one of the ten area keys; required on every finding definition |
 | `category` | the collector's own grouping |

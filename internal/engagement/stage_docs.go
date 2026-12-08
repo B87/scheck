@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/b87/scheck/internal/collector/gcp"
 	githubc "github.com/b87/scheck/internal/collector/github"
 	"github.com/b87/scheck/internal/collector/web"
 	"github.com/b87/scheck/internal/collector/workspace"
@@ -165,6 +166,8 @@ type ReconAsset struct {
 	Workspace *workspace.Evidence `json:"workspace,omitempty"`
 	GitHub    *githubc.Evidence   `json:"github,omitempty"`
 	Web       *web.Evidence       `json:"web,omitempty"`
+	// GCP is a cloud root's inventory (docs/spec/gcp-collector.md).
+	GCP *gcp.Evidence `json:"gcp,omitempty"`
 }
 
 // PlanDoc is plan.json: each host's checks, the order each GitHub root's
@@ -184,6 +187,9 @@ type PlanDoc struct {
 	// Workspace is each Workspace tenant's account order, which Check reads
 	// OAuth grants in.
 	Workspace []workspace.UserSelection `json:"workspace"`
+	// GCP is each cloud root's project order, which Check reads the IAM
+	// policies, service accounts and keys in.
+	GCP []gcp.ProjectSelection `json:"gcp,omitempty"`
 	// NotJudged is the closed list of sentences naming a rule that will not
 	// decide, or a raise or order that cannot apply, for lack of a
 	// declaration.
@@ -227,6 +233,9 @@ type CheckAsset struct {
 	ID        string                `json:"id"`
 	GitHub    *githubc.Repositories `json:"github,omitempty"`
 	Workspace *WorkspaceCheck       `json:"workspace,omitempty"`
+	// GCP is what Check read of a cloud root: the policies of its levels and
+	// each selected project's service accounts and keys.
+	GCP *gcp.Checked `json:"gcp,omitempty"`
 	// Probes are what Check read of the probes of the sites under a domain
 	// or url root.
 	Probes *web.ProbeEvidence `json:"probes,omitempty"`

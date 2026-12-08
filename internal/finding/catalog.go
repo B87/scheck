@@ -95,6 +95,7 @@ var SubjectKinds = []SubjectKind{
 	"account", "org_unit", "group", "deploy_key", "token", "principal", "oauth_app", "service",
 	"dependency_alert", "repository", "workflow", "branch", "webhook", "invitation", "secret_location", "dns_name",
 	"url", "declaration", "origin", "dns_record", "mail_domain", "dkim_selector", "spf_mechanism", "mail_forward", "package",
+	"cloud_level", "cloud_member", "service_account", "firewall", "sql_instance", "bucket", "audit_exemption", "log_route",
 }
 
 // SubjectOf returns the subject kind a finding id declares, or "" when the id
@@ -560,14 +561,20 @@ func Known(id string) bool {
 // MattersMostRaises says a data.matters_most entry naming owner, an asset
 // id, raises this definition's findings there: on a host only the host
 // access findings, whatever their area (D8); on any other asset the
-// findings of the identity, secrets, data and external areas
-// (docs/spec/engagement.md, "Severity in context"). The severity table
+// findings of the identity, secrets, data and external areas, and on a
+// cloud asset those of the identity, secrets, data and cloud areas
+// (docs/spec/engagement.md, "Severity in context";
+// docs/spec/gcp-collector.md, "Rules"). The severity table
 // applies it and the report's readout counts the checks it names.
 func (d Def) MattersMostRaises(owner string) bool {
 	if strings.HasPrefix(owner, "host:") {
 		// A credential kept on the host that holds the data is the link to
 		// that data, as much as a way in (G5, docs/spec/engagement.md).
 		return d.HostAccess || d.Area == AreaSecrets
+	}
+	if strings.HasPrefix(owner, "cloud:") {
+		// Logging is never moved (docs/spec/gcp-collector.md, "Rules").
+		return d.Area == AreaIdentity || d.Area == AreaSecrets || d.Area == AreaData || d.Area == AreaCloud
 	}
 	return d.Area == AreaIdentity || d.Area == AreaSecrets || d.Area == AreaData || d.Area == AreaExternal
 }

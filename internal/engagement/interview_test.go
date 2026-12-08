@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/b87/scheck/internal/collector/gcp"
 	"github.com/b87/scheck/internal/collector/web"
 	"github.com/b87/scheck/internal/collector/workspace"
 	ereport "github.com/b87/scheck/internal/engagement/report"
@@ -130,9 +131,81 @@ func proveConsumer(t *testing.T, id string) {
 		if len(rep.Summary.MattersMost) != 1 || rep.Summary.MattersMost[0].Outcome != "not_read" {
 			t.Fatalf("readout %+v", rep.Summary.MattersMost)
 		}
+	case "gcp.people_attribution", "gcp.admins_by_root", "severity.exposed_resource", "context.backups":
+		proveGCPConsumer(t, id)
 	default:
 		if _, ok := finding.Lookup(id); !ok {
 			t.Errorf("no consumer %s", id)
+		}
+	}
+}
+
+// proveGCPConsumer answers the four Google Cloud questions and shows each
+// answer reach its reader: the collector's view, the severity table and
+// the C4 facts.
+func proveGCPConsumer(t *testing.T, id string) {
+	t.Helper()
+	f := &File{Schema: Schema, Engagement: Engagement{Name: "acme", Timezone: "Europe/Madrid", Trigger: "routine"},
+		Roots: []Locator{{Cloud: "gcp:organizations/123456789012"}, {Cloud: "gcp:example-prod"}}}
+	for _, step := range []struct{ id, answer string }{
+		{"people", "handle: dani\nkind: employee\nworkspace: dani@example.com"},
+		{"gcp_google", "handle: dani\ngoogle: Dani.Dev@gmail.com\n\nhandle: ext\nkind: contractor\ngoogle: ext@gmail.com"},
+		{"gcp_admins", "where: gcp:organizations/123456789012\nhandles: dani\n\nwhere: gcp:example-prod\nhandles: dani, ext"},
+		{"gcp_backups", "project: example-prod\nbucket: example-db-backups\n\noutside: a disk in the office"},
+		{"gcp_public", "project: example-prod\nbucket: example-downloads\nreason: public downloads"},
+	} {
+		if err := Apply(f, step.id, step.answer); err != nil {
+			t.Fatalf("%s: %v", step.id, err)
+		}
+	}
+	raw, err := Encode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := Parse("e.yaml", raw, testOpts)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, raw)
+	}
+	r := &run{res: res, zone: time.UTC}
+	var org, prod ResolvedAsset
+	for _, a := range res.Assets {
+		switch a.ID {
+		case "cloud:gcp:organizations/123456789012":
+			org = a
+		case "cloud:gcp:example-prod":
+			prod = a
+		}
+	}
+	switch id {
+	case "gcp.people_attribution":
+		c := r.gcpView(prod)
+		if i := slices.IndexFunc(c.People, func(p gcp.Person) bool { return p.Handle == "dani" }); i < 0 || !slices.Equal(c.People[i].Addresses, []string{"dani@example.com", "dani.dev@gmail.com"}) {
+			t.Fatalf("people %+v", c.People)
+		}
+	case "gcp.admins_by_root":
+		c := r.gcpView(org)
+		if !c.AdminsDeclared || !slices.Equal(c.ExpectedAdmins, []string{"dani"}) || !slices.Equal(c.ProjectAdmins["example-prod"], []string{"dani", "ext"}) {
+			t.Fatalf("admins %+v", c)
+		}
+		if c := r.gcpView(prod); !c.AdminsDeclared || !slices.Equal(c.ExpectedAdmins, []string{"dani", "ext"}) {
+			t.Fatalf("project admins %+v", c)
+		}
+	case "severity.exposed_resource":
+		d := r.declarations()
+		if len(d.Exposed) != 1 || d.Exposed[0].Resource != "gcp:example-prod/buckets/example-downloads" || d.Exposed[0].URL != "" {
+			t.Fatalf("exposed %+v", d.Exposed)
+		}
+	case "context.backups":
+		c := r.gcpView(prod)
+		if len(c.BackupResources) != 1 || c.BackupResources[0].Name != "example-db-backups" || len(c.Backups) != 2 {
+			t.Fatalf("backups %+v", c)
+		}
+		e := gcp.Evidence{Binding: gcp.Binding{Project: "example-prod", State: "ACTIVE"}, Check: &gcp.Checked{Projects: []gcp.ProjectRead{{ID: "example-prod",
+			Buckets: gcp.ListRead[gcp.Bucket]{Complete: true, Reads: []gcp.Read{{Status: 200, Decision: "sent"}}},
+			SQL:     gcp.ListRead[gcp.SQLInstance]{Complete: true, Reads: []gcp.Read{{Status: 200, Decision: "sent"}}, Items: []gcp.SQLInstance{{Name: "main"}}}}}}}
+		places := gcp.BackupPlaces(e, c)
+		if len(places) != 1 || !places[0].Missing || !places[0].BesideDatabase {
+			t.Fatalf("places %+v", places)
 		}
 	}
 }
@@ -675,5 +748,76 @@ func TestSignInQuestion(t *testing.T) {
 	g.Access.MFA[0].Enforced = "some"
 	if lines := signInLeft(g); len(lines) != 1 || !strings.Contains(lines[0], ": if the list of users is complete and Google reports every active account as not required to use 2-step verification, every unit with an active account will rank higher for contradicting your answer") {
 		t.Fatalf("some: %q", lines)
+	}
+}
+
+// The four Google Cloud questions refuse what they cannot write, asked only
+// with a cloud root, and an assets name already keying a root's admins is
+// replaced in place, not doubled.
+func TestGCPQuestionsRefuseAndAsk(t *testing.T) {
+	base := func() *File {
+		return &File{Roots: []Locator{{Cloud: "gcp:example-prod"}}, Assets: map[string]Asset{"prod": {Locator: Locator{Cloud: "gcp:example-prod"}}},
+			People: map[string]Person{"dani": {Kind: "employee", Workspace: []string{"dani@example.com"}}, "sam": {Kind: "employee"}}}
+	}
+	for _, tc := range []struct{ id, answer, want string }{
+		{"gcp_google", "handle: newbie\ngoogle: new@gmail.com", "add kind:"},
+		{"gcp_google", "handle: sam\ngoogle: not-an-address", "is not an email address"},
+		{"gcp_google", "handle: sam\ngoogle: Dani@example.com", "already dani's address"},
+		{"gcp_admins", "where: gcp:other-project\nhandles: dani", "not a Google Cloud root you listed"},
+		{"gcp_admins", "where: gcp:example-prod\nhandles: sam", "has no workspace or google address"},
+		{"gcp_admins", "where: gcp:example-prod\nhandles: nobody", "not a handle you have named"},
+		{"gcp_public", "project: example-prod\nbucket: example-downloads", "needs project, bucket and reason"},
+		{"gcp_public", "project: example-prod\nbucket: Bad_Bucket!\nreason: r", "not a valid buckets name"},
+		{"gcp_backups", "project: example-prod\nbucket: b1x\noutside: the office", "either project and bucket, or outside"},
+		{"gcp_backups", "project: example-prod", "needs both project and bucket"},
+	} {
+		if err := Apply(base(), tc.id, tc.answer); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s %q: %v, want %q", tc.id, tc.answer, err, tc.want)
+		}
+	}
+	f := base()
+	f.Access.Admins = map[string][]string{"prod": {"dani"}}
+	q, _ := questionByID("gcp_admins")
+	if !q.Answered(f) {
+		t.Fatal("an entry under the root's assets name does not answer gcp_admins")
+	}
+	if err := Apply(f, "gcp_admins", "where: gcp:example-prod\nhandles: dani"); err != nil || len(f.Access.Admins) != 1 || f.Access.Admins["prod"] == nil {
+		t.Fatalf("%v %v", f.Access.Admins, err)
+	}
+	if q, _ := questionByID("admins"); !q.Answered(&File{Roots: f.Roots, Access: f.Access}) {
+		t.Fatal("a cloud entry made the SaaS question ask again")
+	}
+	if lines, err := Answer(base(), "gcp_backups", "unknown"); err != nil || len(lines) != 1 || !strings.Contains(lines[0], "checks no backup bucket") {
+		t.Fatalf("%v %v", lines, err)
+	}
+	for _, id := range []string{"gcp_google", "gcp_admins", "gcp_backups", "gcp_public"} {
+		q, _ := questionByID(id)
+		if !q.Answered(&File{Roots: []Locator{{Domain: "example.com"}}}) {
+			t.Errorf("%s is asked without a cloud root", id)
+		}
+		if q.Answered(base()) {
+			t.Errorf("%s is not asked with a cloud root", id)
+		}
+	}
+}
+
+// The four Google Cloud prompts are printed word for word in
+// docs/spec/engagement.md, "The Google Cloud questions".
+func TestGCPPromptsMatchTheSpec(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/spec/engagement.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{promptGCPGoogle, promptGCPAdmins, promptGCPBackups, promptGCPPublic} {
+		var lines []string
+		for line := range strings.SplitSeq(p, "\n") {
+			if line != "" {
+				line = "    " + line
+			}
+			lines = append(lines, line)
+		}
+		if !strings.Contains(string(raw), "\n"+strings.Join(lines, "\n")+"\n") {
+			t.Errorf("not in engagement.md word for word:\n%s", p)
+		}
 	}
 }

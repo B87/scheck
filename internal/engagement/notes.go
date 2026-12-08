@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/b87/scheck/internal/collector/gcp"
 	githubc "github.com/b87/scheck/internal/collector/github"
 	"github.com/b87/scheck/internal/collector/workspace"
 	ereport "github.com/b87/scheck/internal/engagement/report"
@@ -66,7 +67,39 @@ func (r *run) contextNotes(judged map[string][]finding.Judgment) []ereport.Conte
 	var out []ereport.ContextNote
 	out = append(out, r.workspaceDomainNotes()...)
 	out = append(out, r.deploysToNotes(judged)...)
-	return append(out, r.notUsedNotes()...)
+	out = append(out, r.notUsedNotes()...)
+	return append(out, r.backupNotes()...)
+}
+
+// backupNotes are C4: a declared backup bucket a complete bucket list of
+// its project does not hold, and backups kept in the project of a Cloud SQL
+// instance (docs/spec/engagement.md, "Context notes"). Each rests on a list
+// Check read; a project not read gives none.
+func (r *run) backupNotes() []ereport.ContextNote {
+	var out []ereport.ContextNote
+	seen := map[string]bool{}
+	for _, ra := range r.recon.Assets {
+		a, ok := r.asset(ra.Name)
+		if ra.GCP == nil || ra.Root != ra.ID || !ok {
+			continue
+		}
+		for _, p := range gcp.BackupPlaces(*ra.GCP, r.gcpView(a)) {
+			source := fmt.Sprintf("data.backups[%d]", p.Index)
+			add := func(detail string) {
+				if !seen[source+detail] {
+					seen[source+detail] = true
+					out = append(out, ereport.ContextNote{Kind: ereport.NoteContextBackups, Source: source, Detail: detail})
+				}
+			}
+			if p.Missing {
+				add("`" + source + "` names bucket " + p.Name + " in " + p.Project + ", and the bucket list for " + p.Project + " has no such bucket.")
+			}
+			if p.BesideDatabase {
+				add("`" + source + "` names bucket " + p.Name + " in " + p.Project + ", which also holds a Cloud SQL instance. Your backups are in the same project as the database they back up; one compromised Owner can delete both.")
+			}
+		}
+	}
+	return out
 }
 
 // shortID is an asset id as a note names it: repo:github:o/r is github:o/r.

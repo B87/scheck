@@ -64,6 +64,7 @@ const (
 	codeMalformed       = "malformed_response"
 	codePopulationLimit = "population_limit"
 	codeExclusionUnkn   = "exclusion_unknown"
+	codeTenantBinding   = "tenant_binding"
 )
 
 func codeDetail(code string, limit int) string {
@@ -84,6 +85,8 @@ func codeDetail(code string, limit int) string {
 		return "the inventory exceeded its compiled population limit"
 	case codeMalformed:
 		return "the body is not the JSON the op expects, so nothing was kept"
+	case codeTenantBinding:
+		return "the response did not name the declared cloud root or the project asked for, so nothing was bound or kept"
 	case codeExclusionUnkn:
 		return "the users list has not been read whole, so users in an excluded organizational unit cannot be told apart; the request was not sent"
 	}
@@ -487,6 +490,9 @@ type shaped struct {
 	// excluded-subject set a users list finished.
 	next *page
 	done *userSet
+	// hits are the redactions of a body the gate wrote itself (a GCP
+	// bind's summary), added to the response's.
+	hits []policy.Hit
 }
 
 // shape parses the redacted body, drops excluded items, projects to the
@@ -494,7 +500,7 @@ type shaped struct {
 // redacted is (docs/spec/scope.md, "Responses").
 func (g *Gate) shape(r Request, a admitted, redacted []byte, h http.Header) shaped {
 	op := a.b.op
-	if op.Auth == WorkspaceADC {
+	if op.google {
 		if _, err := strictGoogleObject(redacted); err != nil {
 			return shaped{code: codeMalformed}
 		}
@@ -507,12 +513,16 @@ func (g *Gate) shape(r Request, a admitted, redacted []byte, h http.Header) shap
 		if op.Auth == WorkspaceADC && op.UserIdentity != nil && !g.workspaceDetail(r, a, doc) {
 			return shaped{code: codeMalformed}
 		}
+		if op.Auth == GCPADC {
+			body, code, hits := g.gcpRead(r, a, doc)
+			return shaped{body: body, code: code, hits: hits}
+		}
 		return shaped{body: marshal(projectFields(doc, op.keep, op.PreserveMalformed))}
 	}
 	if op.List.Envelope != "" && scalarAt(doc, "kind") != op.List.Envelope {
 		return shaped{code: codeMalformed}
 	}
-	if op.Auth == WorkspaceADC {
+	if op.google {
 		if obj, ok := doc.(map[string]any); ok {
 			if value, present := obj[op.List.Items]; present && value == nil {
 				return shaped{code: codeMalformed}
@@ -572,6 +582,27 @@ func (g *Gate) shape(r Request, a admitted, redacted []byte, h http.Header) shap
 	}
 	ous := g.scope.OrgUnits(r.Asset)
 	kept, pop, building := g.filter(r, a, items, n, ous)
+	if op.Auth == GCPADC && (op.List.Scoped != "" || op.List.Warnings != "") {
+		// The projection's marks: a scope or region the provider did not
+		// read, so the page is not the whole population.
+		if marks, has := fieldAt(doc, pageMarks); has {
+			arr, _ := marks.([]any)
+			if len(arr) == 0 {
+				return shaped{code: codeMalformed}
+			}
+			seen := map[string]bool{}
+			for _, m := range arr {
+				token, _ := m.(string)
+				if token != markScopeWarning {
+					token = markProviderWarning
+				}
+				if !seen[token] {
+					seen[token] = true
+					pop.Incomplete = append(pop.Incomplete, token)
+				}
+			}
+		}
+	}
 	out := shaped{body: marshal(kept), pop: pop}
 	g.pageAfter(&out, r, a, doc, h, building, len(ous) > 0)
 	if out.next != nil {
@@ -584,6 +615,9 @@ func (g *Gate) shape(r Request, a admitted, redacted []byte, h http.Header) shap
 	}
 	if op.Auth == WorkspaceADC && op.List.Kind == KindUser {
 		g.workspaceUsersDone(r.Asset, &out)
+	}
+	if op.Auth == GCPADC && !g.gcpWalked(r, a, kept, out.pop) {
+		return shaped{code: codeMalformed}
 	}
 	return out
 }
@@ -854,7 +888,7 @@ func (g *Gate) nextCursor(op *compiled, doc any, h http.Header) (string, bool) {
 	var v string
 	if l.Next.Field != "" {
 		f, ok := fieldAt(doc, l.Next.Field)
-		if ok && op.Auth == WorkspaceADC && (f == nil || f == "") {
+		if ok && op.google && (f == nil || f == "") {
 			return "", true
 		}
 		if !ok || f == nil || f == "" {
@@ -955,9 +989,40 @@ func projectRaw(raw []byte, op *compiled) ([]byte, string) {
 		return marshal(projectFields(doc, op.keep, true)), ""
 	}
 	obj := doc.(map[string]any)
+	// The next cursor is kept beside the items, so a paged list is never
+	// read as ending on its first page; an empty page that carries one is
+	// not the end (docs/spec/gcp-collector.md, "Reads and projections").
+	page := map[string]any{}
+	if next := op.List.Next; next != nil && next.Field != "" {
+		if cursor, has := obj[next.Field]; has {
+			page[next.Field] = cursor
+		}
+	}
+	var marks []any
+	if w := op.List.Warnings; w != "" {
+		if v, has := obj[w]; has {
+			arr, ok := v.([]any)
+			if !ok {
+				return nil, codeMalformed
+			}
+			if len(arr) > 0 {
+				marks = append(marks, markProviderWarning)
+			}
+		}
+	}
 	value, present := obj[op.List.Items]
+	if op.List.Scoped != "" && present {
+		flat, scopeMarks, code := flattenScopes(value, op.List.Scoped)
+		if code != "" {
+			return nil, code
+		}
+		value, marks = flat, append(marks, scopeMarks...)
+	}
+	if len(marks) > 0 {
+		page[pageMarks] = marks
+	}
 	if !present {
-		return marshal(map[string]any{}), ""
+		return marshal(page), ""
 	}
 	items, ok := value.([]any)
 	if !ok {
@@ -970,5 +1035,52 @@ func projectRaw(raw []byte, op *compiled) ([]byte, string) {
 		}
 		out = append(out, projectFields(item, op.keep, true))
 	}
-	return marshal(map[string]any{op.List.Items: out}), ""
+	page[op.List.Items] = out
+	return marshal(page), ""
+}
+
+// What an aggregated or warned GCP page leaves out, carried from the
+// projection to the population under pageMarks: a key only the projection
+// writes, never one the provider's answer can set (docs/spec/gcp-collector.md,
+// "Pages").
+const (
+	pageMarks           = "scheck_incomplete"
+	markProviderWarning = "provider_warning"
+	markScopeWarning    = "scope_warning"
+)
+
+// flattenScopes reads an aggregated list's items, an object keyed by scope,
+// into one array, in scope order. A scope's warning other than
+// NO_RESULTS_ON_PAGE on an empty scope marks the page incomplete; a scope
+// that holds items and a warning keeps its items and marks it too. Nothing
+// of the scope but its array and its warning's code is read.
+func flattenScopes(v any, array string) ([]any, []any, string) {
+	scopes, ok := v.(map[string]any)
+	if !ok {
+		return nil, nil, codeMalformed
+	}
+	var items, marks []any
+	for _, key := range slices.Sorted(maps.Keys(scopes)) {
+		scope, ok := scopes[key].(map[string]any)
+		if !ok {
+			return nil, nil, codeMalformed
+		}
+		var held []any
+		if raw, has := scope[array]; has {
+			if held, ok = raw.([]any); !ok {
+				return nil, nil, codeMalformed
+			}
+		}
+		if w, has := scope["warning"]; has {
+			code, _ := fieldAt(w, "code")
+			if code != "NO_RESULTS_ON_PAGE" || len(held) > 0 {
+				marks = append(marks, markScopeWarning)
+			}
+		}
+		items = append(items, held...)
+	}
+	if items == nil {
+		items = []any{}
+	}
+	return items, marks, ""
 }

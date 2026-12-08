@@ -478,6 +478,8 @@ func (r *run) scope(ctx context.Context) (any, error) {
 			sa.Collector = "github"
 		} else if a.Kind == KindSaaS && strings.HasPrefix(a.ID, "saas:google-workspace:") {
 			sa.Collector = "workspace"
+		} else if a.Kind == KindCloud && strings.HasPrefix(a.ID, "cloud:gcp:") {
+			sa.Collector = "gcp"
 		}
 		doc.Assets = append(doc.Assets, sa)
 	}
@@ -541,6 +543,17 @@ func (r *run) gateFor(ctx context.Context) (*gate.Gate, error) {
 	cfg := gate.Config{Registry: reg, Scope: r.webScope, RedactExtra: r.res.RedactExtra(),
 		Audit: policy.NewAudit(r.auditFile), Version: r.o.Version, Session: 1, Vantage: r.o.Vantage,
 		DNSInputs: mailInputs(r.res), WebInputs: intentInputs(r.res)}
+	// A cloud root's quota_project, validated at intake to be under that
+	// root and not excluded; the gate attaches it only once its own session
+	// admits the project (docs/spec/gcp-collector.md, "Credentials").
+	for _, a := range r.res.Assets {
+		if a.Kind == KindCloud && a.QuotaProject != "" && a.Root == a.ID {
+			if cfg.QuotaProjects == nil {
+				cfg.QuotaProjects = map[string]string{}
+			}
+			cfg.QuotaProjects[a.ID] = a.QuotaProject
+		}
+	}
 	if p := r.o.Resume; p != nil {
 		cfg.Prior, cfg.Session = r.freshRequests(p.Requests), len(r.manifest.Sessions)
 	}
@@ -607,6 +620,13 @@ func (r *run) reconStage(ctx context.Context) (any, error) {
 			ra = r.collectGitHub(ctx, a, ra)
 		case a.Kind == KindRepo && strings.HasPrefix(a.ID, "repo:github:") && isRoot(a):
 			ra = r.collectGitHub(ctx, a, ra)
+		case a.Kind == KindCloud && strings.HasPrefix(a.ID, "cloud:gcp:") && isRoot(a):
+			ra = r.collectGCP(ctx, a, ra)
+		case a.Kind == KindCloud && strings.HasPrefix(a.Root, "cloud:gcp:organizations/"):
+			// Read once, with its organization root's walk; placed after
+			// the loop (docs/spec/gcp-collector.md, "Roots and binding").
+			ra.Status = StatusNotCollected
+			ra.Detail = "read with " + a.Root
 		case a.Kind == KindRepo && strings.HasPrefix(a.Root, "saas:github:"):
 			// Check reads it with its root, in Plan's order; until then
 			// nothing of it has been read.
@@ -712,6 +732,7 @@ func (r *run) reconStage(ctx context.Context) (any, error) {
 			return nil, err
 		}
 	}
+	r.placeGCPProjects(doc)
 	r.populateGitHubPeople(doc)
 	populateWorkspacePeople(doc)
 	return doc, r.write("recon.json", doc)
@@ -846,6 +867,7 @@ func (r *run) plan(context.Context) (any, error) {
 	}
 	doc.GitHub = r.planGitHub()
 	doc.Workspace = r.planWorkspace()
+	doc.GCP = r.planGCP()
 	doc.Probes, doc.ProbesUnevidenced = r.planProbes()
 	r.probePlan = doc.Probes
 	doc.NotJudged = r.notJudged()
@@ -858,9 +880,12 @@ func (r *run) plan(context.Context) (any, error) {
 // follow-up table's reads.
 func (r *run) check(ctx context.Context) (any, error) {
 	doc := &CheckDoc{Header: r.header("check"), FollowUps: []FollowUp{}, Assets: []CheckAsset{}}
-	// Workspace first: its session's token lives about an hour from
-	// Recon's bootstrap, and GitHub's budgeted reads can take long.
+	// Workspace and GCP first: their sessions' tokens live about an hour
+	// from Recon's bootstrap, and GitHub's budgeted reads can take long.
 	if err := r.checkWorkspace(ctx, doc); err != nil {
+		return nil, err
+	}
+	if err := r.checkGCP(ctx, doc); err != nil {
 		return nil, err
 	}
 	if err := r.checkGitHub(ctx, doc); err != nil {
@@ -1099,7 +1124,7 @@ func (r *run) reportInput(evidence map[string]string, judged map[string][]findin
 			ai.ReadWith = ra.Root
 		}
 		if ra.Kind == KindRepo && strings.HasPrefix(ra.Root, "saas:github:") && ra.GitHub == nil {
-			ai.Collector = "github"
+			ai.Collector, ai.Label = "github", "GitHub"
 			ai.ReadWith = ra.Root
 			for _, root := range r.recon.Assets {
 				if root.GitHub != nil {
@@ -1116,6 +1141,14 @@ func (r *run) reportInput(evidence map[string]string, judged map[string][]findin
 		}
 		if ra.Workspace != nil {
 			r.workspaceReportInput(ra, judged[ra.ID], &ai)
+		}
+		if ra.GCP != nil {
+			r.gcpReportInput(ra, judged[ra.ID], &ai)
+		}
+		if ra.Kind == KindCloud && ra.GCP == nil && strings.HasPrefix(ra.Root, "cloud:gcp:organizations/") {
+			// A declared project read with its organization's walk.
+			ai.Collector, ai.Label, ai.ReadWith = "gcp", "GCP", ra.Root
+			ai.InventoryRead = ra.Status == StatusCollected
 		}
 		if ra.Web != nil {
 			ai.Collector = "web"
@@ -1170,8 +1203,15 @@ func (r *run) reportInput(evidence map[string]string, judged map[string][]findin
 		if b.Account != "" {
 			detail += " (" + b.Account + ")"
 		}
+		outcome := ", not verified"
+		if c, ok := b.BackupResource(); ok {
+			detail += " (" + c.String() + ")"
+			if o := r.declaredBackup(c); o != "" {
+				outcome = o
+			}
+		}
 		in.Declarations = append(in.Declarations, ereport.Declaration{Area: "data",
-			Source: fmt.Sprintf("%s data.backups[%d]", res.Source.Path, i), Detail: detail + ", not verified"})
+			Source: fmt.Sprintf("%s data.backups[%d]", res.Source.Path, i), Detail: detail + outcome})
 	}
 	for i, st := range res.Secrets.Production {
 		in.Declarations = append(in.Declarations, ereport.Declaration{Area: "secrets",
@@ -1522,4 +1562,40 @@ func sessionSites(sites []gate.Site) []ereport.SiteInput {
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(strconv.FormatBool(a.FirstParty), strconv.FormatBool(b.FirstParty)))
 	})
 	return out
+}
+
+// declaredBackup words what the cloud roots read of a declared backup
+// bucket, as a whole clause: it is in its project's bucket list, not in a
+// complete one, in one not read whole, or its project is outside scope
+// (docs/spec/report.md, "Declared, not verified"). "" for a Cloud SQL
+// instance, which is shown as declared, not verified.
+func (r *run) declaredBackup(c CloudResource) string {
+	if c.Kind != "buckets" {
+		return ""
+	}
+	unsettled := false
+	var assets []ReconAsset
+	if r.recon != nil {
+		assets = r.recon.Assets
+	}
+	for _, ra := range assets {
+		if ra.GCP == nil || ra.Root != ra.ID {
+			continue
+		}
+		owned, known, listed, whole := ra.GCP.DeclaredBucket(c.Project, c.Name)
+		switch {
+		case listed:
+			return ": the bucket is in the bucket list of " + c.Project + "; what it holds and whether a backup restores were not verified"
+		case owned && whole:
+			return ": the complete bucket list of " + c.Project + " has no such bucket"
+		case owned:
+			return ": the bucket list of " + c.Project + " was not read whole, so whether the bucket exists was not verified"
+		case !known:
+			unsettled = true
+		}
+	}
+	if unsettled {
+		return ": an organization's hierarchy was not read whole, so whether " + c.Project + " is in scope was not verified"
+	}
+	return ": " + c.Project + " is outside scope, so the bucket was not read"
 }

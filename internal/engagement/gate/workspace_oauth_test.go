@@ -283,7 +283,7 @@ func TestWorkspaceOAuthRegistryRejectsWidening(t *testing.T) {
 // none.
 func TestWorkspaceOptionalExchangeFormsCarryOnlyTheirScope(t *testing.T) {
 	scopes, _ := profileScopes("directory_oauth")
-	source := &googleSource{kind: "authorized_user", clientID: "c", clientSecret: "s", refreshToken: "r", scopes: scopes}
+	source := &googleSource{googleKey: &googleKey{kind: "authorized_user", clientID: "c", clientSecret: "s", refreshToken: "r"}, scopes: scopes}
 	base, err := source.exchange(time.Now(), WorkspaceBaseline)
 	if err != nil || base.form.Has("scope") {
 		t.Fatal("the baseline refresh asked for a scope", base.form)

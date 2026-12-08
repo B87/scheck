@@ -58,7 +58,7 @@ func githubAccessReport(t *testing.T, verdict string) Input {
 			a.Judged[i].Excerpt = "Required evidence was unavailable."
 		}
 	}
-	in.Assets = append(in.Assets, AssetInput{Name: "production", ID: githubAccessRepo, Kind: "repo", Status: "collected", Collector: "github", InventoryRead: true, ReadWith: githubAccessOrg, NetworkPrincipal: a.NetworkPrincipal})
+	in.Assets = append(in.Assets, AssetInput{Name: "production", ID: githubAccessRepo, Kind: "repo", Status: "collected", Collector: "github", Label: "GitHub", InventoryRead: true, ReadWith: githubAccessOrg, NetworkPrincipal: a.NetworkPrincipal})
 	orgJudged, repoJudged := []Judgment{}, []Judgment{}
 	for _, j := range in.Assets[0].Judged {
 		if j.Asset == githubAccessRepo {

@@ -29,12 +29,25 @@ const googleCredentialLimit = 256 << 10
 const googleTokenLimit = 64 << 10
 const googleScopePrefix = "https://www.googleapis.com/auth/"
 
-// googleSource is restricted ADC, not Google's full discovery chain.
-// docs/spec/workspace-collector.md, "Credential files and profiles".
+// googleKey is the Google credential file both Google bindings read:
+// restricted ADC, not Google's full discovery chain. It knows the file's
+// two kinds and how to ask the token endpoint for a scope; what a binding
+// asks for, and as whom, is the binding's (docs/spec/workspace-collector.md,
+// "Credential files and profiles"; docs/spec/gcp-collector.md, "Credentials").
+type googleKey struct {
+	kind, env, issuer, keyID, clientID, clientSecret, refreshToken, privatePEM string
+	// quotaProject is the file's quota_project_id as written; a binding
+	// decides whether it may be used.
+	quotaProject string
+	key          *rsa.PrivateKey
+}
+
+// googleSource is Workspace's grant over the credential file: its read
+// profile, the account a service account acts as, and the profile's scopes.
 type googleSource struct {
-	kind, env, issuer, subject, keyID, clientID, clientSecret, refreshToken, privatePEM, profile string
-	key                                                                                          *rsa.PrivateKey
-	scopes                                                                                       []string
+	*googleKey
+	subject, profile string
+	scopes           []string
 }
 
 type googleExchange struct {
@@ -49,13 +62,24 @@ type googleExchange struct {
 	failure failureScope
 	// answered says Google answered the exchange; one refused or failed
 	// before it reached Google is never a mailbox's failure.
-	answered    bool
+	answered bool
+	// gcp says the exchange is the GCP binding's, audited as its own op.
+	gcp         bool
 	form        url.Values
 	credential  *Credential
 	token       string
 	expires     time.Time
 	scopes      []string
 	scopesKnown bool
+}
+
+// opID is the audited op of the exchange: the GCP binding's, or the
+// Workspace surface's.
+func (e *googleExchange) opID() string {
+	if e.gcp {
+		return gcpTokenID
+	}
+	return workspaceExchangeID(e.surface)
 }
 
 func profileScopes(profile string) ([]string, bool) {
@@ -81,12 +105,29 @@ func (g *Gate) loadGoogleSource() (*googleSource, string) {
 	if !valid {
 		return nil, "SCHECK_WORKSPACE_PROFILE is not a supported compiled read profile"
 	}
+	raw, env, reason := g.readGoogleKey()
+	if reason != "" {
+		return nil, reason
+	}
+	source, err := parseGoogleSource(raw, g.getenv("SCHECK_WORKSPACE_SUBJECT"), profile, scopes)
+	if err != nil {
+		return nil, err.Error()
+	}
+	source.env = env
+	return source, ""
+}
+
+// readGoogleKey reads the credential file GOOGLE_APPLICATION_CREDENTIALS
+// names, or else gcloud's conventional application default credentials
+// file, without following a link and within its size limit. It returns the
+// bytes and how the file was chosen, or why it could not be read.
+func (g *Gate) readGoogleKey() ([]byte, string, string) {
 	path, env := g.getenv("GOOGLE_APPLICATION_CREDENTIALS"), "GOOGLE_APPLICATION_CREDENTIALS"
 	if path == "" {
 		env = "local Google credential file"
 		if runtime.GOOS == "windows" {
 			if g.getenv("APPDATA") == "" {
-				return nil, "the conventional Google credential directory is unavailable"
+				return nil, "", "the conventional Google credential directory is unavailable"
 			}
 			path = filepath.Join(g.getenv("APPDATA"), "gcloud", "application_default_credentials.json")
 		} else {
@@ -95,7 +136,7 @@ func (g *Gate) loadGoogleSource() (*googleSource, string) {
 				var err error
 				home, err = os.UserHomeDir()
 				if err != nil {
-					return nil, "the conventional Google credential directory is unavailable"
+					return nil, "", "the conventional Google credential directory is unavailable"
 				}
 			}
 			path = filepath.Join(home, ".config", "gcloud", "application_default_credentials.json")
@@ -103,23 +144,18 @@ func (g *Gate) loadGoogleSource() (*googleSource, string) {
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, "scheck could not open the selected Google credential file. Check that it exists and is readable, then retry. No other credentials were tried"
+		return nil, "", "scheck could not open the selected Google credential file. Check that it exists and is readable, then retry. No other credentials were tried"
 	}
 	defer func() { _ = f.Close() }()
 	st, err := f.Stat()
 	if err != nil || !st.Mode().IsRegular() {
-		return nil, "the selected Google credential file is not a regular file"
+		return nil, "", "the selected Google credential file is not a regular file"
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, googleCredentialLimit+1))
 	if err != nil || len(raw) > googleCredentialLimit {
-		return nil, "the selected Google credential file could not be read within its size limit"
+		return nil, "", "the selected Google credential file could not be read within its size limit"
 	}
-	source, err := parseGoogleSource(raw, g.getenv("SCHECK_WORKSPACE_SUBJECT"), profile, scopes)
-	if err != nil {
-		return nil, err.Error()
-	}
-	source.env = env
-	return source, ""
+	return raw, env, ""
 }
 
 // strictGoogleObject rejects ambiguity before interpreting sensitive fields.
@@ -200,6 +236,32 @@ func googleString(obj map[string]json.RawMessage, field string, required bool) (
 	return v, nil
 }
 func parseGoogleSource(raw []byte, subject, profile string, scopes []string) (*googleSource, error) {
+	k, err := parseGoogleKey(raw)
+	if err != nil {
+		return nil, err
+	}
+	s := &googleSource{googleKey: k, profile: profile, scopes: scopes}
+	if k.kind == "authorized_user" {
+		if subject != "" {
+			return nil, errors.New("SCHECK_WORKSPACE_SUBJECT cannot impersonate through an authorized_user credential")
+		}
+		return s, nil
+	}
+	if subject == "" {
+		return nil, errors.New("service-account authentication needs the Workspace account to act as. Set SCHECK_WORKSPACE_SUBJECT to that account’s email address, then retry")
+	}
+	s.subject, err = userKey(subject)
+	if err != nil || !strings.Contains(s.subject, "@") {
+		return nil, errors.New("SCHECK_WORKSPACE_SUBJECT must be a canonical email address")
+	}
+	return s, nil
+}
+
+// parseGoogleKey reads a credential file strictly: one known kind, no field
+// outside that kind's list, the compiled token endpoint and universe, and for
+// a service account one unencrypted RSA key of at least 2048 bits. Errors
+// never quote a value.
+func parseGoogleKey(raw []byte) (*googleKey, error) {
 	obj, err := strictGoogleObject(raw)
 	if err != nil {
 		return nil, err
@@ -233,11 +295,9 @@ func parseGoogleSource(raw []byte, subject, profile string, scopes []string) (*g
 	if _, set := obj["universe_domain"]; set && universe != "googleapis.com" {
 		return nil, errors.New("the Google credential universe_domain is unsupported")
 	}
-	s := &googleSource{kind: kind, profile: profile, scopes: scopes}
+	s := &googleKey{kind: kind}
+	s.quotaProject, _ = googleString(obj, "quota_project_id", false)
 	if kind == "authorized_user" {
-		if subject != "" {
-			return nil, errors.New("SCHECK_WORKSPACE_SUBJECT cannot impersonate through an authorized_user credential")
-		}
 		for field, dest := range map[string]*string{"client_id": &s.clientID, "client_secret": &s.clientSecret, "refresh_token": &s.refreshToken} {
 			*dest, err = googleString(obj, field, true)
 			if err != nil {
@@ -248,13 +308,6 @@ func parseGoogleSource(raw []byte, subject, profile string, scopes []string) (*g
 			}
 		}
 		return s, nil
-	}
-	if subject == "" {
-		return nil, errors.New("service-account authentication needs the Workspace account to act as. Set SCHECK_WORKSPACE_SUBJECT to that account’s email address, then retry")
-	}
-	s.subject, err = userKey(subject)
-	if err != nil || !strings.Contains(s.subject, "@") {
-		return nil, errors.New("SCHECK_WORKSPACE_SUBJECT must be a canonical email address")
 	}
 	issuer, err := googleString(obj, "client_email", true)
 	if err != nil {
@@ -336,7 +389,6 @@ func (s *googleSource) exchangeAs(now time.Time, surface WorkspaceSurface, actAs
 	if workspaceSurfaces[surface].mailbox && actAs == "" {
 		return nil, errors.New("a mailbox surface's token acts as one admitted account")
 	}
-	e := &googleExchange{surface: surface, user: user, credential: &Credential{Env: s.env, secrets: []string{s.clientSecret, s.refreshToken, s.privatePEM}}}
 	scope := strings.Join(s.scopes, " ")
 	if surface != WorkspaceBaseline {
 		scope = workspaceSurfaceScope(surface)
@@ -344,30 +396,52 @@ func (s *googleSource) exchangeAs(now time.Time, surface WorkspaceSurface, actAs
 			return nil, errors.New("the optional Workspace read surface is not compiled")
 		}
 	}
-	if s.kind == "authorized_user" {
-		e.form = url.Values{"grant_type": {"refresh_token"}, "client_id": {s.clientID}, "client_secret": {s.clientSecret}, "refresh_token": {s.refreshToken}}
-		if surface != WorkspaceBaseline {
-			e.form.Set("scope", scope)
-		}
-		return e, nil
-	}
-	header := marshal(map[string]any{"alg": "RS256", "typ": "JWT", "kid": s.keyID})
 	subject := s.subject
 	if actAs != "" {
 		subject = actAs
 	}
-	claims := marshal(map[string]any{"iss": s.issuer, "sub": subject, "aud": workspaceTokenURL, "scope": scope, "iat": now.Unix(), "exp": now.Unix() + 300})
-	enc := base64.RawURLEncoding
-	unsigned := enc.EncodeToString(header) + "." + enc.EncodeToString(claims)
-	sum := sha256.Sum256([]byte(unsigned))
-	sig, err := rsa.SignPKCS1v15(rand.Reader, s.key, crypto.SHA256, sum[:])
+	// An authorized_user baseline refresh sends no scope: the login's own
+	// grant is what the profile reads.
+	refreshScope := ""
+	if surface != WorkspaceBaseline {
+		refreshScope = scope
+	}
+	form, secrets, err := s.tokenForm(now, scope, refreshScope, subject)
 	if err != nil {
-		return nil, errors.New("the service-account assertion could not be signed")
+		return nil, err
+	}
+	return &googleExchange{surface: surface, user: user, form: form, credential: &Credential{Env: s.env, secrets: secrets}}, nil
+}
+
+// tokenForm builds the private token request body. A service account signs
+// an assertion for scope, acting as sub when one is given; an
+// authorized_user refreshes its token, narrowed to refreshScope when one is
+// given. The secrets are the file's values and the assertion, for the
+// redactor.
+func (k *googleKey) tokenForm(now time.Time, scope, refreshScope, sub string) (url.Values, []string, error) {
+	secrets := []string{k.clientSecret, k.refreshToken, k.privatePEM}
+	if k.kind == "authorized_user" {
+		form := url.Values{"grant_type": {"refresh_token"}, "client_id": {k.clientID}, "client_secret": {k.clientSecret}, "refresh_token": {k.refreshToken}}
+		if refreshScope != "" {
+			form.Set("scope", refreshScope)
+		}
+		return form, secrets, nil
+	}
+	header := marshal(map[string]any{"alg": "RS256", "typ": "JWT", "kid": k.keyID})
+	claims := map[string]any{"iss": k.issuer, "aud": workspaceTokenURL, "scope": scope, "iat": now.Unix(), "exp": now.Unix() + 300}
+	if sub != "" {
+		claims["sub"] = sub
+	}
+	enc := base64.RawURLEncoding
+	unsigned := enc.EncodeToString(header) + "." + enc.EncodeToString(marshal(claims))
+	sum := sha256.Sum256([]byte(unsigned))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, k.key, crypto.SHA256, sum[:])
+	if err != nil {
+		return nil, nil, errors.New("the service-account assertion could not be signed")
 	}
 	assertion := unsigned + "." + enc.EncodeToString(sig)
-	e.credential.secrets = append(e.credential.secrets, assertion)
-	e.form = url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:jwt-bearer"}, "assertion": {assertion}}
-	return e, nil
+	secrets = append(secrets, assertion)
+	return url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:jwt-bearer"}, "assertion": {assertion}}, secrets, nil
 }
 func readGoogleToken(raw []byte, e *googleExchange, start time.Time) bool {
 	obj, err := strictGoogleObject(raw)

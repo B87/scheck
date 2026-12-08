@@ -135,7 +135,7 @@ func (r *run) workspaceView(a ResolvedAsset) workspace.Context {
 
 func (r *run) workspaceReportInput(ra ReconAsset, judged []finding.Judgment, ai *ereport.AssetInput) {
 	e := ra.Workspace
-	ai.Collector = "workspace"
+	ai.Collector, ai.Label = "workspace", "Workspace"
 	ai.Judged = judged
 	ai.InventoryRead = len(e.Users.Reads) > 0 && e.Users.Reads[0].Status == 200 && e.Users.Reads[0].Reason == ""
 	ai.PopulationIncomplete = !e.Users.Complete || !e.Units.Complete

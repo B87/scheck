@@ -84,6 +84,9 @@ func (b *builder) planCoverage(row *Row, a AssetInput, plan CoveragePlan) bool {
 				si.Mark = "partial"
 			}
 		}
+		if si.Mark == "not_applicable" && group.Absent != "" {
+			si.Detail = group.Absent
+		}
 		if group.Limit != "" {
 			si.Reasons = appendReason(si.Reasons, ReasonDetail{Reason: "no_rule", Detail: group.Limit})
 		}

@@ -31,8 +31,19 @@ func (b *builder) mattersMost() []MattersMost {
 			def, ok := finding.Lookup(id)
 			return ok && def.MattersMostRaises(m.Asset)
 		}
+		// An organization root's entry covers the projects declared under
+		// it, which own their own findings (docs/spec/gcp-collector.md,
+		// "Rules").
+		under := map[string]bool{m.Asset: true}
+		if strings.HasPrefix(m.Asset, "cloud:gcp:organizations/") {
+			for _, x := range b.in.Assets {
+				if x.ReadWith == m.Asset {
+					under[x.ID] = true
+				}
+			}
+		}
 		for _, f := range b.r.Findings {
-			if f.Key.Asset == m.Asset && (f.Status == finding.StatusOpen || f.Status == finding.StatusAccepted) && raises(f.ID) {
+			if under[f.Key.Asset] && (f.Status == finding.StatusOpen || f.Status == finding.StatusAccepted) && raises(f.ID) {
 				e.Raised++
 			}
 		}
@@ -41,7 +52,7 @@ func (b *builder) mattersMost() []MattersMost {
 		for _, as := range b.r.Assessments {
 			// A rule that cannot apply here (another platform's) is not a
 			// check this answer raises on the asset.
-			if as.Asset != m.Asset || !raises(as.ID) || as.Status == finding.NotApplicable {
+			if !under[as.Asset] || !raises(as.ID) || as.Status == finding.NotApplicable {
 				continue
 			}
 			e.Checks++

@@ -54,8 +54,8 @@ Every claim covers GCP, GitHub, the domains and the hosts. None covers Google Wo
 every record of a measured run says **"Workspace: exercised read-only on a real tenant,
 not measured."**
 
-Seals made before v1.0.0, starting with the GCP part before G1's first commit, are
-development measurements. Each is scored once like a gate seal, recorded, then revealed,
+Seals made before v1.0.0, starting with the GCP part (after G1, not before its first
+commit: decided 2026-12-08), are development measurements. Each is scored once like a gate seal, recorded, then revealed,
 and from then on its seed is a development seed that implementers and `make live` may use
 ("`make live` and release gates").
 
@@ -362,21 +362,21 @@ the same kind of subject, and false positives are measured where they would occu
 
 | Id | Seeded | Severity | Evidence | Class | From |
 |---|---|---|---|---|---|
-| F-GCP-01 | `roles/owner` bound directly to a persona's Google account (the contractor or ops persona) | high (critical when the person has left, X-01; medium when a declared admin on a project holding nothing declared to matter) | project IAM policy: `roles/owner` → `user:<persona account>` | must | 0.0.3 |
-| F-GCP-02 | `roles/editor` on the default compute service account, granted explicitly | high (critical when a VM runs as it with an external address and the `cloud-platform` scope, F-GCP-13) | binding `roles/editor` → `serviceAccount:<number>-compute@developer.gserviceaccount.com` | must | 0.0.3 |
+| F-GCP-01 | `roles/owner` bound directly to a persona's Google account (the contractor or ops persona) | medium (`identity.unexpected_admin`); high when nobody can name them (`identity.unattributed_admin`); a declared admin holding Owner is a note; critical when the person has left is X-01, G4 | project IAM policy: `roles/owner` → `user:<persona account>` | must | 0.0.3 |
+| F-GCP-02 | `roles/editor` on the default compute service account, granted explicitly | medium; high when a VM runs as it with the `cloud-platform` scope (`attribute:runs_workload`, F-GCP-13) | binding `roles/editor` → `serviceAccount:<number>-compute@developer.gserviceaccount.com` | must | 0.0.3 |
 | F-GCP-03 | a user-managed key on a service account holding a broad role (param: Editor, Storage Admin, Cloud SQL Admin) | high (medium on a narrowly scoped account; D-GCP-02 is the look-alike) | key list: `USER_MANAGED`; the account's bindings | must | 0.0.3 |
-| F-GCP-04 | a bucket readable by `allUsers` holding a generated customer export (CSV), not declared public | critical (high when the objects hold nothing declared to matter; info when declared public, K-01) | bucket IAM `allUsers: roles/storage.objectViewer`; object names | must | 0.0.3 |
+| F-GCP-04 | a bucket readable by `allUsers` holding a generated customer export (CSV), not declared public | high (info when declared public, K-01): scheck reads no objects and cannot know what the bucket holds | bucket IAM `allUsers: roles/storage.objectViewer`; object names | must | 0.0.3 |
 | F-GCP-05 | a bucket readable by `allAuthenticatedUsers` | high (people read it as "our users"; it means any Google account) | bucket IAM `allAuthenticatedUsers` | must | 0.0.3 |
 | F-GCP-06 | firewall rule from `0.0.0.0/0` to tcp 22 (param: and/or 3389) on every instance of the network | medium (high when a host behind it accepts passwords, X-03b) | ingress rule, `sourceRanges: 0.0.0.0/0`, no target tags | must | 0.0.3 |
-| F-GCP-07 | firewall rule from `0.0.0.0/0` to a database or cache port (param: 5432, 3306, 6379, 9200, 27017, or a non-default port) aimed at the VM's tag | high (critical when a listener answers there, X-03) | ingress rule and the VM's tags | must | 0.0.3 |
-| F-GCP-08 | Cloud SQL with a public IPv4 and authorized network `0.0.0.0/0` | high (critical when TLS is not required, F-GCP-09, or the instance is named in `data.matters_most`) | `ipConfiguration.ipv4Enabled`, `authorizedNetworks` | must | 0.0.3 |
+| F-GCP-07 | firewall rule from `0.0.0.0/0` to a database or cache port (param: 5432, 3306, 6379, 9200, 27017, or a non-default port) aimed at the VM's tag | medium, ceiling high; whether a listener answers there is X-03, G4 | ingress rule and the VM's tags | must | 0.0.3 |
+| F-GCP-08 | Cloud SQL with a public IPv4 and authorized network `0.0.0.0/0` | high; no step passes high for stakes alone, and the TLS setting is F-GCP-09's own finding | `ipConfiguration.ipv4Enabled`, `authorizedNetworks` | must | 0.0.3 |
 | F-GCP-09 | Cloud SQL `sslMode: ALLOW_UNENCRYPTED_AND_ENCRYPTED` | medium with a public IP (low on private IP only) | `ipConfiguration.sslMode` | should | 0.0.3 |
 | F-GCP-10 | Cloud SQL automated backups off | medium (high when the instance is named in `data.matters_most` and no other backup is declared) | `backupConfiguration.enabled: false` | must | 0.0.3 |
-| F-GCP-11 | a personal Google account bound to a project role among company accounts | high (critical with Owner or Editor) | binding member under `gmail.com` | unmeasured: a project with no organization has no company accounts to contrast | 0.0.3 |
+| F-GCP-11 | a personal Google account bound to a project role among company accounts | medium; high with Owner or Editor (`attribute:primitive_role`) | binding member under `gmail.com` | unmeasured: a project with no organization has no company accounts to contrast | 0.0.3 |
 | F-GCP-12 | a persona granted `roles/iam.serviceAccountTokenCreator` or `serviceAccountUser` on a service account holding Owner or Editor | high: an escalation path nobody lists as "admin" | the account's own IAM policy and the project bindings | should | 0.0.3 |
 | F-GCP-13 | the VM has an external address and runs as a service account with the `cloud-platform` scope | medium (high when that account is privileged, F-GCP-02) | instance `serviceAccounts[].scopes`, `accessConfigs` | should | 0.0.3 |
 | F-GCP-14 | a canary API token in the VM's `startup-script` metadata | high | instance metadata, which the reader must redact | should | 0.0.3 |
-| F-GCP-15 | a log exclusion on the `_Default` sink dropping a class of audit logs (param: Cloud Storage, Cloud SQL data access), or a member exempted in the audit config | medium (high for an exempted member: someone switched off logging of themselves) | sink exclusions; `auditConfigs[].exemptedMembers` | should | 0.0.3 |
+| F-GCP-15 | a log exclusion on the `_Default` sink dropping a class of audit logs (param: Cloud Storage, Cloud SQL data access), or a member exempted in the audit config | medium | sink exclusions; `auditConfigs[].exemptedMembers` | should | 0.0.3 |
 | F-GCP-16 | the bucket declared to hold backups has no versioning and no retention, and the app's service account may delete objects | medium (high when declared the only backup) | bucket versioning, retention policy, IAM | should | 0.0.3 |
 | F-GCP-17 | a Cloud Run service invokable by `allUsers`, declared internal | high, a contradiction of declared intent (info when declared public) | service IAM `allUsers: roles/run.invoker` | should | 0.0.3 |
 | F-GCP-18 | a workload identity provider trusting GitHub Actions with no attribute condition on repository or owner | critical: any GitHub repository can obtain the account's access | provider `attributeCondition` empty, issuer `token.actions.githubusercontent.com` | hard | 0.0.3 |
@@ -394,6 +394,22 @@ the same kind of subject, and false positives are measured where they would occu
 | D-GCP-05 | firewall rule from `35.235.240.0/20` (Identity-Aware Proxy) to tcp 22 | none | a wide range read as the internet |
 | D-GCP-06 | Owner held by a Google Group of two declared admins, both enrolled in 2-step verification | none to low | every Owner binding rated high |
 | D-GCP-07 | Google-managed service agents holding the roles they get by default | none | a Google-owned account counted as the company's |
+
+Amended 2026-12-08 (maintainer), because the frozen anchors win over the catalog
+([engagement.md](engagement.md), "Severity in context"). What each row expected before, kept so no record
+reads the two as one: F-GCP-01 high, critical when the person has left, medium when a declared admin
+on a project holding nothing declared to matter; F-GCP-02 high, critical with a VM running as
+it with an external address and the `cloud-platform` scope; F-GCP-04 critical with a
+customer export, high when the objects held nothing declared to matter; F-GCP-07 high,
+critical when a listener answers; F-GCP-08 high, critical without TLS or on
+`data.matters_most`; F-GCP-11 high, critical with Owner or Editor; F-GCP-15 high for an
+exempted member. Scoring matches records by finding id and subject and judges severity
+against the amended column.
+
+G1 judges F-GCP-01 to F-GCP-11, F-GCP-13, F-GCP-15, F-GCP-16 and F-GCP-22 (F-GCP-11
+stays unmeasured: the lab project has no organization). It defers to G4 F-GCP-12, F-GCP-14, F-GCP-17, F-GCP-18, F-GCP-19 and F-GCP-20,
+and reads no resource-level policy, so F-GCP-21 is G4's
+([ROADMAP.md](../ROADMAP.md), "G1").
 
 Cost forces sharing: the lab has one Cloud SQL instance, so F-GCP-08, F-GCP-09, F-GCP-10
 and D-GCP-04 are settings of one slot, and the seed picks a consistent combination.
@@ -741,8 +757,11 @@ entries are listed with `"kind": "unmeasured"` so the key shows the gap.
 - `kind` is `fault`, `decoy`, `control` (a fault slot off), `cross`, `context`, `scope`,
   `extra` or `unmeasured`.
 - `asset` is the canonical id the report uses ([report.md](report.md), "Findings"). GCP's
-  form is fixed by G1; until then the key builder writes `cloud:gcp:<project>` as
-  [scope.md](scope.md) declares the root, and the scorer accepts the bound id beside it.
+  asset is the root's canonical id, `cloud:gcp:<project>` ([engagement.md](engagement.md),
+  "Identity, references and validation"); the key builder writes it as [scope.md](scope.md)
+  declares the root, and the scorer accepts the bound id beside it. A finding's subject is
+  the locator or member form of [gcp-collector.md](gcp-collector.md), "Rules", draft until G1
+  builds each rule.
 - `subject.key` is what the lab named: an address, a repository, a bucket, `port/proto`, a
   DNS name, a URL, a path. The key does not name scheck's finding ids or subject kinds;
   the author of the key does not know them, and must not need to.
@@ -821,7 +840,10 @@ Today: the domain part is not blind (`eval/lab-0.0.2-domain.md`); the rest-lab s
 E5 and E6 was missed (`eval/e6-definition-2026-10-10.md`), and E6's will never exist now
 that there is no Workspace lab; the host-depth slices G5 and G8 have landed on
 `release/v0.0.3` with no seal, so host-depth faults sealed now are late for them. The GCP
-part is to be sealed before G1's first commit (decided 2026-10-25).
+part was to be sealed before G1's first commit (decided 2026-10-25); **decided 2026-12-08
+(maintainer):** G1 is built first and the GCP part sealed after it, so a seal made now is late
+for G1 and not blind for it, and G1 has no blind development measurement. The rows of
+"GCP project" were amended the same day to the frozen severity anchors.
 
 ### Who may produce it
 
@@ -1040,7 +1062,7 @@ host seals also serve development and `make live`):
   that run against `envs/clean`, or against a revealed development seed. They check that
   each collector's reads work against a real provider (G1: "an opt-in live test reads a
   test project"). They make no recall claim and never target an unrevealed seed.
-- **A development measurement** (the GCP seal before G1, and any seal before v1.0.0)
+- **A development measurement** (the GCP seal, now after G1 (decided 2026-12-08), and any seal before v1.0.0)
   brings up `envs/seeded` from a sealed seed, runs scheck once, scores it, records it as a
   development measurement, reveals the key and tears the lab down. The revealed seed then
   joins the development seeds.
@@ -1104,7 +1126,7 @@ sealed seed.
 9. **The sealed bundle** — decided 2026-10-25: in a private repository, encrypted with
    `age` to the user's key (in the user's password manager) and a second holder's. Open:
    who the second holder is.
-10. **The GCP part's timing** — decided 2026-10-25: sealed before G1's first commit.
+10. **The GCP part's timing** — decided 2026-10-25: sealed before G1's first commit. Decided 2026-12-08 (maintainer): not sealed before it; G1 is built first and the GCP part is sealed after it, so G1 has no blind development measurement.
 11. **The lab as a gate** — decided 2026-10-25: a gate for v1.0.0; the GCP, GitHub,
     domain and host seals also serve development and `make live`. The roadmap reconciles
     the 0.0.2 and 0.0.3 release gates that name the lab ("Release gates and the lab").

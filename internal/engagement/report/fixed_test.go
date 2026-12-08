@@ -39,7 +39,7 @@ func TestEveryAreaHasAFixedList(t *testing.T) {
 // not_used declaration as it is.
 func TestAFixedListOnlyLowersAssessed(t *testing.T) {
 	for mark, want := range map[string]string{"assessed": "partial", "partial": "partial", "not_assessed": "not_assessed", "not_applicable": "not_applicable"} {
-		got := withFixedList(Row{Area: "identity", Mark: mark}, finding.AreaIdentity)
+		got := withFixedList(Row{Area: "identity", Mark: mark}, finding.AreaIdentity, nil)
 		if got.Mark != want || len(got.NotJudged) == 0 {
 			t.Errorf("%s became %s with %d fixed items, want %s", mark, got.Mark, len(got.NotJudged), want)
 		}

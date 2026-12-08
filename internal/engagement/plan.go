@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/b87/scheck/internal/collector/gcp"
 	"github.com/b87/scheck/internal/collector/web"
 )
 
@@ -62,6 +63,12 @@ func (r *run) notJudged() []string {
 		}
 		if !named {
 			out = append(out, fmt.Sprintf("`identity.unattributed_admin` on `%s` will not be judged: no `people` entry gives a %s, so scheck cannot say whose the admin accounts are.", a.ID, identifier))
+		}
+	}
+	for _, ra := range r.recon.Assets {
+		a, ok := r.asset(ra.Name)
+		if ok && ra.GCP != nil && ra.Root == ra.ID && ra.GCP.Binding.Bound() {
+			out = append(out, gcp.NotJudged(*ra.GCP, ra.ID, r.gcpView(a))...)
 		}
 	}
 	anyProduction := false

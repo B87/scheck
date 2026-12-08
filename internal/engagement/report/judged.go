@@ -566,7 +566,7 @@ func (b *builder) judgedRow(area finding.Area, assets []AssetInput) Row {
 			some = b.planCoverage(&row, a, *plan) || some
 			continue
 		}
-		if a.Collector == "workspace" {
+		if a.Collector == "workspace" || (a.Collector == "gcp" && a.ReadWith == "") {
 			plan := planOf(a, area)
 			// An asset whose plan reads nothing in this area was not read for it.
 			if a.InventoryRead && (plan == nil || plan.OnPlan()) {
@@ -575,11 +575,19 @@ func (b *builder) judgedRow(area finding.Area, assets []AssetInput) Row {
 			}
 			if plan != nil && len(a.Judged) > 0 {
 				some = b.planCoverage(&row, a, *plan) || some
+			} else if a.Collector == "workspace" && len(a.Judged) > 0 {
+				// A judged Workspace tenant in a row another collector's
+				// plan judges (logging beside a GCP root): its limits there
+				// are the area's fixed list, printed once, as in areaRow.
 			} else {
-				why := unreadInventory(a, ReasonDetail{Reason: "no_rule", Detail: "Inventory only; no Workspace rule judgments were recorded"})
-				row.SubItems = append(row.SubItems, SubItem{Name: "Workspace account controls", Asset: a.ID, Mark: "not_assessed", Reasons: []ReasonDetail{why}})
+				controls := "Workspace account controls"
+				if a.Collector == "gcp" {
+					controls = "GCP IAM controls"
+				}
+				why := unreadInventory(a, ReasonDetail{Reason: "no_rule", Detail: "Inventory only; no " + a.Label + " rule judgments were recorded"})
+				row.SubItems = append(row.SubItems, SubItem{Name: controls, Asset: a.ID, Mark: "not_assessed", Reasons: []ReasonDetail{why}})
 				if a.InventoryRead {
-					row.Reasons = appendReason(row.Reasons, ReasonDetail{Reason: "no_rule", Detail: a.Name + ": Workspace inventory only"})
+					row.Reasons = appendReason(row.Reasons, ReasonDetail{Reason: "no_rule", Detail: a.Name + ": " + a.Label + " inventory only"})
 				} else if a.Reason != "" {
 					row.Reasons = appendReason(row.Reasons, ReasonDetail{Reason: inventoryCoverageReason(a), Detail: a.Name})
 				}
@@ -597,7 +605,7 @@ func (b *builder) judgedRow(area finding.Area, assets []AssetInput) Row {
 			some = b.githubCoverage(&row, area, a) || some
 			continue
 		}
-		if a.ReadWith != "" && slices.ContainsFunc(assets, func(x AssetInput) bool { return x.ID == a.ReadWith }) {
+		if a.ReadWith != "" && (a.Collector != "gcp" || a.InventoryRead) && slices.ContainsFunc(assets, func(x AssetInput) bool { return x.ID == a.ReadWith }) {
 			// Its names were judged under its root's sub-items.
 			read++
 			row.AssetsCovered = append(row.AssetsCovered, a.ID)

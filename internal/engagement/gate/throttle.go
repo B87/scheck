@@ -37,6 +37,13 @@ type provider struct {
 var providers = map[string]provider{
 	"github": {display: "GitHub", primaryExhausted: githubExhausted, source: "api.github.com", hosts: []string{"api.github.com"}, concurrency: 1, rate: 10, floor: true},
 	"google": {display: "Google", pages: pageMetadata{cursor: "pageToken", size: "maxResults"}, rateLimited: googleRateLimited, source: "google", hosts: []string{"admin.googleapis.com", "gmail.googleapis.com", "oauth2.googleapis.com"}, concurrency: 2, rate: 5},
+	// Google Cloud's own provider, so a Workspace rate-limit stop does not
+	// stop GCP; the ceiling is the Workspace provider's. Its token exchange
+	// stays on oauth2.googleapis.com under "google". Step 1 reads Resource
+	// Manager; step 2 adds IAM; step 3 Compute and Cloud SQL Admin; later
+	// steps add their hosts (docs/spec/gcp-collector.md, "Reads and
+	// projections").
+	"gcp":    {display: "Google Cloud", pages: pageMetadata{cursor: "pageToken", size: "pageSize"}, source: "gcp", hosts: []string{"cloudresourcemanager.googleapis.com", "iam.googleapis.com", "compute.googleapis.com", "sqladmin.googleapis.com", "storage.googleapis.com", "logging.googleapis.com", "orgpolicy.googleapis.com"}, concurrency: 2, rate: 5},
 	"crt.sh": {source: "crt.sh", operator: "Sectigo", hosts: []string{"crt.sh"}, concurrency: 1, rate: 1, timeout: 60 * time.Second},
 	"web":    {web: true},
 }

@@ -148,7 +148,7 @@ func (t *text) header() {
 	if t.r.Run.Resumed {
 		kept := "was kept"
 		if slices.ContainsFunc(t.r.Assets, func(a Asset) bool {
-			return a.Collector != nil && (*a.Collector == "github" || *a.Collector == "workspace")
+			return a.Collector != nil && (*a.Collector == "github" || *a.Collector == "workspace" || *a.Collector == "gcp")
 		}) {
 			kept += " where reuse was allowed"
 		}
@@ -165,9 +165,9 @@ func (t *text) header() {
 		}
 	}
 	for _, note := range t.r.Notes {
-		if note.Kind == "github_credential" || note.Kind == "github_credential_warning" || note.Kind == "workspace_credential" || note.Kind == "workspace_credential_warning" {
+		if slices.Contains([]string{"github_credential", "github_credential_warning", "workspace_credential", "workspace_credential_warning", "gcp_credential", "gcp_credential_warning"}, note.Kind) {
 			label := "Credential"
-			if note.Kind == "github_credential_warning" || note.Kind == "workspace_credential_warning" {
+			if strings.HasSuffix(note.Kind, "_credential_warning") {
 				label = "Warning"
 			}
 			t.field("", label, 15, clean(note.Source)+": "+clean(note.Detail))
@@ -359,6 +359,12 @@ func (t *text) shortfall(s Shortfall) string {
 		}
 		if a.ID == s.Asset && a.Collector != nil && *a.Collector == "github" {
 			return n + ": GitHub inventory was not completed (" + strings.TrimSuffix(clean(s.Detail), ".") + "). The inventory notes show what was read and what remains unknown."
+		}
+		if a.ID == s.Asset && a.Collector != nil && *a.Collector == "gcp" {
+			if s.Reason == "unavailable:not_in_organization" {
+				return n + ": " + strings.TrimSuffix(clean(s.Detail), ".") + ". Nothing was read from it."
+			}
+			return n + ": GCP inventory was not completed (" + t.reasonText(ReasonDetail{Reason: s.Reason}) + "). The notes show what was read and what remains unknown."
 		}
 	}
 	if e := s.Effect; e != nil {
@@ -846,7 +852,7 @@ func (t *text) reasonText(rd ReasonDetail) string {
 		if arg == "workspace_inventory" {
 			return "Workspace inventory was not completed; see inventory notes for the affected reads"
 		}
-		if detail, ok := map[string]string{
+		if detail, ok := map[string]string{ //nolint:gosec // reason phrases, not credentials
 			"not_read":                      "the required read was not collected",
 			"path_unresolved":               "the declared folder could not be resolved on the host (it may not exist), so it was not listed: check app_paths",
 			"no_file_listed":                "no file by these names was listed; a read that stops 4 folders deep, and does not follow links or enter other filesystems, cannot tell none from not looked at",
@@ -893,7 +899,28 @@ func (t *text) reasonText(rd ReasonDetail) string {
 			"mailbox_authorization_missing": "the engagement file records no approval for signing in as mailboxes for this asset; to check forwarding, have whoever approves access to staff mailboxes approve it, add authorization.mailboxes, and run again",
 			"mailbox_authorization_expired": "the approval to sign in as mailboxes has ended or has not yet started; renew the approval and update expires, or wait until date, and run again",
 			"forwarding_subdomain":          "forwarding to a subdomain that is not itself a domain of this Workspace was not judged",
-			"api_disabled":                  "Google has not enabled the API this read needs in the credential's project",
+			"api_disabled":                  "Google has not enabled the API this read needs (in the project read, or for Workspace in the credential's project)",
+			"instance_status":               "an instance's state (running or stopped) was not returned or not recognized",
+			"shared_vpc_host":               "instances use a network of a project this root does not read, whose firewall rules were not read",
+			"external_load_balancer":        "an external load balancer may forward the port to instances that have no external address; its backends are not read",
+			"hierarchical_firewall":         "organization, folder and network firewall policies, which can allow or deny traffic before or after a VPC rule, are not read in this version",
+			"destination_ranges":            "a firewall rule applies only to some destination addresses, and which instance holds which address is not read in this version",
+			"public_access_prevention":      "whether the organization policy enforces public access prevention on the bucket's project was not read or not recognized; reading it needs roles/orgpolicy.policyViewer",
+			"object_acls":                   "single objects in a bucket without uniform bucket-level access may be public through their own ACLs, which are not read in this version",
+			"filter_not_recognized":         "a log filter is written in a form scheck does not read, so whether it drops or keeps audit logs was not decided",
+			"quota_project":                 "Google refused to charge the reads to a quota project; use a service account credential, see the notes",
+			"project_inactive":              "the project is not active, so it was not read",
+			"token_scope":                   "the credential's token does not cover the API this read needs",
+			"forbidden_unrecognized":        "Google refused the read for a reason scheck does not recognize; nothing is concluded from it",
+			"not_in_organization":           "the organization's whole hierarchy, as read, does not hold this project",
+			"tenant_binding":                "the provider's answer did not name the declared root, so nothing was bound or read",
+			"gcp_evidence":                  "the Google Cloud evidence it needs was missing or not recognized",
+			"gcp_inventory":                 "not every project of the root was read, so a check could show a problem but not rule one out",
+			"iam_condition":                 "the role is granted with a condition scheck does not interpret",
+			"group_members":                 "the role is held by a group, and the group's members are not read in this version",
+			"inherited_policy_not_read":     "roles granted on the folder or organization above the project were not read; someone may hold Owner there",
+			"admins_not_declared":           "access.admins names nobody for this cloud root or project, so an expected administrator cannot be told from an unexpected one",
+			"people_not_declared":           "no people entry names this account, or gives the details this check needs",
 			"listeners":                     "the listening sockets could not be read",
 			"packages":                      "neither the dpkg nor the rpm package database could be read",
 			"packages_partial":              "the package read was cut short or held a half-installed package, so it cannot show a package absent or fixed",
@@ -963,7 +990,10 @@ func planReason(reason string) bool {
 	case "insufficient_permission":
 		return strings.Contains(arg, ".")
 	case "unavailable":
-		return slices.Contains([]string{"workspace_evidence", "needs_service_account", "credential_exchange", "mailbox_credential", "mailbox_unavailable", "mailbox_inactive", "mailbox_authorization_missing", "mailbox_authorization_expired", "forwarding_subdomain", "oauth_unclassified", "api_disabled"}, arg)
+		return slices.Contains([]string{"workspace_evidence", "needs_service_account", "credential_exchange", "mailbox_credential", "mailbox_unavailable", "mailbox_inactive", "mailbox_authorization_missing", "mailbox_authorization_expired", "forwarding_subdomain", "oauth_unclassified", "api_disabled",
+			"gcp_evidence", "gcp_inventory", "iam_condition", "group_members", "inherited_policy_not_read", "admins_not_declared", "people_not_declared",
+			"instance_status", "shared_vpc_host", "external_load_balancer", "hierarchical_firewall", "destination_ranges",
+			"public_access_prevention", "object_acls", "filter_not_recognized"}, arg)
 	}
 	return false
 }
@@ -1788,6 +1818,12 @@ func (t *text) close() {
 			for _, asset := range t.r.Assets {
 				if asset.ID == s.Asset && asset.Collector != nil && *asset.Collector == "workspace" {
 					w = "inventory was not completed"
+				}
+				if asset.ID == s.Asset && asset.Collector != nil && *asset.Collector == "gcp" {
+					w = "inventory was not completed (" + t.reasonText(ReasonDetail{Reason: s.Reason}) + ")"
+					if s.Reason == "unavailable:not_in_organization" {
+						w = "is not in its organization"
+					}
 				}
 			}
 			why = append(why, t.name(s.Asset)+" "+w)

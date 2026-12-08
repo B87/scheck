@@ -96,7 +96,7 @@ stubbed to pass.
 | Mail | Which services send mail as each domain, with which DKIM selectors? | DKIM is read per declared selector, since DNS cannot list them; with no selector DKIM is *insufficient evidence*, not missing. SPF includes are compared with the senders. A domain listed under `mail.no_mail` must publish `v=spf1 -all` and DMARC `p=reject`. A domain root with neither a sender nor a `no_mail` entry is judged from the mail use it shows: a non-null MX record, or SPF that authorizes a sender, makes DMARC and SPF judged as for a sending domain; recognized complete MX and SPF evidence showing neither makes it judged as a domain that sends no mail; missing or invalid evidence leaves mail use unknown. The report says the operator did not say which. Comparing SPF with the senders, and DKIM, stay *insufficient evidence* for it. The severity of DMARC `p=none` depends on whether the domain sends |
 | People | Who are the admins and contractors, and the shared, service and break-glass accounts, with every Workspace address and GitHub login each uses? Everyone else is named from the stanza `--stop-after recon` prints, one account at a time ("People" below). | Every people rule matches by these identifiers ("People" below); the kind selects which rules apply; a contractor holding an admin role is a finding whether listed or not; a shared account names who uses it, so a leaver among them says to rotate it |
 | People | Who has left recently, and when? | An account of that person still active, or still holding an admin role or group-granted access, is a finding. A suspended account is correct offboarding |
-| Access | Who is expected to be a super admin (Workspace) or an owner (GitHub) in each tenant? | A super admin or owner not listed is a finding; a listed person who is not one is a note for the readout, not a finding; one who cannot be tied to a named person is a finding. Too many of them is a finding whatever is listed ("Admins") |
+| Access | Who is expected to be a super admin (Workspace) or an owner (GitHub) in each tenant? (Counts only entries for a SaaS tenant; a cloud root is `gcp_admins`, "The Google Cloud questions".) | A super admin or owner not listed is a finding; a listed person who is not one is a note for the readout, not a finding; one who cannot be tied to a named person is a finding. Too many of them is a finding whatever is listed ("Admins") |
 | Access | Which repositories deploy the live production environment, as opposed to a demo or a staging copy? | `deploys_to` is `production`, `staging` or `development`. `production` raises branch protection, workflow token, deploy key and `pull_request_target` findings on those repositories; from 0.0.3 G4 links them to the cloud project. The question does not ask which CI |
 | Access | In each tenant, who must use 2-step verification: every account (service and break-glass accounts included), only admins, some, none, or you do not know? For Google Workspace, a second factor that another sign-in service such as Okta or Microsoft Entra asks for counts; the next question asks about it. | Compared with the enforcement the tenant reports ("2-step verification"); a declared enforcement the API disproves raises the finding for it as a contradiction; `unknown` raises nothing and prints what scheck read |
 | Access | For a Google Workspace tenant declared `everyone` or `some`: does Google send people to another sign-in service, such as Okta or Microsoft Entra, instead of asking for their Google password? | `access.mfa[].sign_in`: `google`, `another_provider` or `unknown` ("2-step verification"). Asked only for a tenant with such an entry and no `sign_in`; yes and no are refused. The prompt says how to tell: open mail.google.com in a private window and type the work address; Google asking for the password is `google`, a jump to the company login page is `another_provider`. With `another_provider` a not-enforced unit ranks higher for contradicting `everyone` only when a super admin is among its accounts. Consumer `workspace.two_step_sign_in` (E6) |
@@ -179,6 +179,68 @@ The question is skipped, with no prompt printed, when the file already has
 are `severity.data_matters_most` (E9 step 1a), `plan.github_tier4` (E9 step 6a),
 `report.rank_tiebreak` (E2) and `report.matters_most_readout` (E9 step 9).
 
+**The Google Cloud questions** (built in 0.0.3 G1, step 5; decided 2026-12-08, slice `G1` in
+`MergedSlices`). Each is asked only when the file names a `cloud` root, and none contacts
+anything. The order is: `gcp_google` and `gcp_admins` right after `admins`, `gcp_public` right
+after `restricted`, `gcp_backups` right before `matters_most`. A question is skipped, with no
+prompt printed, when the file already answers it (`gcp_google`: any `people[].google`;
+`gcp_admins`: every cloud root has an `access.admins` entry, and it offers the roots without one;
+`gcp_backups`: any `data.backups`; `gcp_public`: any `exposed_on_purpose` entry with a
+`resource`). The `admins` question counts only entries for a SaaS tenant, and `exposed` only
+entries with a `url`. The prompts, verbatim:
+
+| Id | Writes | Consumed by |
+|---|---|---|
+| `gcp_google` | `people[].google`; a new handle needs `kind`, and `shared` is refused here | `identity.unattributed_admin`, `identity.external_admin` and the attribution of a `user:` member to a person (a personal address matches no one without it) |
+| `gcp_admins` | `access.admins[<cloud root>]`; an entry under the root's `assets` name is replaced in place | `identity.unexpected_admin` and `access.admins` by cloud root. Without it the rule abstains, and the readout lists who holds Owner and Editor |
+| `gcp_backups` | `data.backups[]`: `{where: "Google Cloud bucket B in P", resource: gcp:P/buckets/B}`, or `{where: <words>}` for `outside:`; `unknown` writes nothing | `gcp.backup_bucket_unprotected`, the Data row's backups sub-item and the C4 note `context_backups` |
+| `gcp_public` | `intent.exposed_on_purpose[]` `{resource, audience: internet, reason}` | `gcp.bucket_public` and the `exposed_on_purpose` row of the severity table |
+
+`gcp_google`:
+
+    Does anyone use a personal Google account (such as an @gmail.com address) or another non-company Google account in Google Cloud? Whose is it? One block per person. If nobody does, or you do not know, leave this blank.
+    In the Google Cloud console, IAM lists every member; look for addresses outside your company's domain, including ones added for agencies or freelancers.
+      handle: dani
+      google: dani.dev@gmail.com
+    Use a handle you named earlier. For someone you have not named, add kind: employee, contractor, shared, service, or break_glass. Do not guess an address: an account nobody names is reported as one nobody could say whose it is.
+
+`gcp_admins`:
+
+    For each Google Cloud project or organization you listed, who should hold Owner or Editor? In the Google Cloud console, open IAM and filter by Owner and Editor. Name only people: service accounts are judged separately. One block each, with a blank line between, using handles from your list. If you cannot name them for one, leave it out: scheck then reports who holds those roles and does not say whether they should.
+      where: gcp:organizations/123456789012
+      handles: dani
+
+      where: gcp:example-prod
+      handles: dani, sam
+    A person you name here needs a workspace or google address from the earlier answers, so scheck can find them. A project you listed by itself is judged only against its own list. Projects in an organization you listed use the organization's list, unless they have their own.
+
+`gcp_backups`:
+
+    Where are your database backups kept? One block each. Give the Google Cloud project and the bucket, or say they are kept outside Google Cloud, or that you do not know. Cloud SQL's automatic backups are not a bucket, and scheck checks them itself: name only buckets, or places outside Google Cloud.
+      project: example-prod
+      bucket: example-db-backups
+    or
+      outside: a few words on where, such as a disk in the office
+    or
+      unknown
+    scheck checks that a bucket you name keeps old versions or a retention rule. It reads settings, never the backups.
+
+`gcp_public`:
+
+    Which storage buckets are public on purpose, such as a website or public downloads? One block each. Naming one only lowers the finding that says that bucket is public. It changes nothing else. If none is, or you are not sure, leave this blank.
+      project: example-prod
+      bucket: example-downloads
+      reason: public downloads for customers
+
+An answer `unknown` to `gcp_backups` records nothing, as a blank answer does, and prints "Nothing
+was written about backups, so scheck checks no backup bucket." (decided 2026-12-08, closing that
+part of [gcp-collector.md](gcp-collector.md), "Open decisions", 20). The report has no line of its
+own for it: the report's backups coverage says what it could not check, as in every report (the
+Data row's not-judged list names "where they are kept").
+
+"Which project is production?" is not asked: picking the cloud root in the `data.matters_most`
+question covers it.
+
 Not asked, and why. The keys below stay valid. The interview does not ask them.
 
 - **Accepted risks.** Nobody can name a finding id before seeing a report. The report
@@ -197,9 +259,10 @@ Not asked, and why. The keys below stay valid. The interview does not ask them.
   text. The interview does not ask where production secrets live: a free-text store
   cannot say whether scheck read it. Plan reads `secrets.production[].asset` when the
   file has it ("Plan selection and follow-ups").
-- **Backups.** `data.backups` stays valid. The interview does not ask where backups
-  are. A declaration still prints as *declared, not verified*, and the row stays *not
-  assessed* until a cloud collector can compare it with inventory (0.0.3).
+- **Backups.** `data.backups` stays valid. The interview asks where backups are only when the
+  file names a cloud root (`gcp_backups`, "The Google Cloud questions"). A declaration
+  with no `resource` still prints as *declared, not verified*; one with a `resource` is
+  compared with the project's bucket list ("Cloud resources").
 - **Host role.** `assets.<name>.context.role` stays valid. The interview does not ask
   it. Exposure, environment, expected services and how to reach the host are asked.
 - **Federation.** The interview asks `mfa_sign_in` right after `mfa`, only for a
@@ -271,7 +334,7 @@ roots:                                # scope.md "What is in scope"
   - domain: example.net               # parked: owned, sends no mail
   - saas: google-workspace:example.com
   - saas: github:example-org
-  - cloud: gcp:example-prod           # no collector until 0.0.3: coverage says "collector not built", and the run exits 2
+  - cloud: gcp:example-prod           # read by the GCP collector (0.0.3 G1); gcp:organizations/<n> reads every project it holds
   - host: deploy@203.0.113.5
 exclude:
   - domain: legacy-billing.example.com
@@ -299,10 +362,12 @@ people:                               # handles; every other key names people by
   ops-admin:  {kind: shared, workspace: [ops@example.com], used_by: [alice, carol]}
   deploy-bot: {kind: service, github: [example-deploy-bot]}
   breakglass: {kind: break_glass, workspace: [breakglass@example.com]}
+  dani:       {kind: contractor, org: "Acme Dev", google: [dani.dev@gmail.com]}   # google: Google accounts that are not Workspace addresses (0.0.3 G1)
 
 access:
   admins:                             # per tenant: the super admins (Workspace) and owners (GitHub) you expect
     google-workspace:example.com: [alice, breakglass]
+    gcp:example-prod: [alice, dani]   # a cloud root: who should hold Owner or Editor in it (0.0.3 G1)
     github:example-org: [alice]
   mfa:                                # who must use 2-step verification: everyone | admins | some | none | unknown
     - {where: google-workspace:example.com, enforced: everyone, sign_in: google}   # sign_in: google | another_provider | unknown; Workspace only
@@ -330,12 +395,14 @@ secrets:
 data:
   matters_most:                       # asked by the interview
     - {what: "customer orders and invoices", asset: deploy}
-  backups:                            # valid, not asked
+  backups:                            # asked for a cloud root (0.0.3 G1); otherwise valid, not asked
     - {where: "bucket example-backups", account: gcp:example-backups}
+    - {where: "Google Cloud bucket example-db-backups in example-prod", resource: gcp:example-prod/buckets/example-db-backups}
 
 intent:
   exposed_on_purpose:
     - {url: https://shop.example.com/status, audience: internet, reason: "the uptime vendor reads it"}
+    - {resource: gcp:example-prod/buckets/example-downloads, audience: internet, reason: "public downloads for customers"}   # a bucket instead of a url (0.0.3 G1)
   not_exposed:
     - {url: https://shop.example.com/admin, audience: vpn}
   accepted_risks:                     # pasted from a report, at the readout
@@ -382,6 +449,9 @@ assets:                               # per-asset settings; the key is the name 
   shop:
     url: https://shop.example.com/
     first_party: {confirmed_by: alice, date: 2026-10-07, target: shops.myshopify.com}   # by hand in 0.0.2; the Scope stage asks from 0.0.3
+  prod:
+    cloud: gcp:example-prod           # a cloud root's own entry
+    quota_project: example-prod       # optional: a project under the root, not excluded; sent as x-goog-user-project (0.0.3 G1)
   shop-repo:
     repo: github:example-org/shop
     deploys_to: production            # production | staging | development
@@ -428,7 +498,7 @@ an absolute path to the operator's `git clone --mirror` ([scope.md](scope.md#rep
 `disable_checks`, `deny_paths`, `app_paths` and `context` are host settings; `first_party` is
 taken by a domain, url or host; `deploys_to` (`production | staging | development`),
 `ci` (a tool named under `tools`) and `checkout` (an absolute mirror path) by a
-repository. The interview asks `deploys_to` and does not ask `ci`. `ci` stays valid.
+repository; `quota_project` (0.0.3 G1, "Cloud resources") by a cloud root. The interview asks `deploys_to` and does not ask `ci`. `ci` stays valid.
 A setting on the wrong kind
 exits 3, and so do two `assets` entries for the same id and an entry for an asset an
 `exclude` covers, whose settings could never apply.
@@ -448,6 +518,70 @@ reference: it may name an account outside scope, and the coverage row then says
 in [scope.md](scope.md#what-is-in-scope). A site's
 entry points are its `url` root or entry and every `intent.*.url` on it; there is no
 other list of URLs. Intent URLs are entry points but never first-party evidence.
+
+**Cloud resources** (0.0.3 G1: the locator and `data.backups[].resource`, kinds `buckets`
+and `sql`, built in step 4; the other keys, built in step 5). A resource in a cloud
+project is named by one canonical locator, `gcp:<project-id>/<kind>/<name>`, with the
+kinds `buckets`, `sql`, `firewalls`, `serviceAccounts`, `members`, `auditConfigs`, `sinks`
+and `exclusions` (for example `gcp:example-prod/buckets/example-backups`,
+`gcp:example-prod/sql/main`); a level is `gcp:<project-id>`, `gcp:folders/<n>` or
+`gcp:organizations/<n>`. The forms a finding's subject takes are in
+[gcp-collector.md](gcp-collector.md), "Rules". It is accepted in three places, each with
+the kinds it takes:
+
+- `intent.exposed_on_purpose[].resource`, as an alternative to `url`: each entry has
+  exactly one of the two, and `audience` and `reason` as for a URL. It takes `buckets`
+  only, since `gcp.bucket_public` is the only GCP exposure finding; any other kind exits 3:
+  "`<locator>`: only a bucket can be declared public on purpose in this build; no finding
+  about a <kind> is lowered by it." A resource names one thing: no wildcards, and the same
+  resource twice exits 3. It lowers the finding `gcp.bucket_public` on that exact resource
+  ("Severity in context"), and no other: `gcp.backup_bucket_unprotected` names the same
+  resource and is not lowered. A resource entry is no web entry point. `intent.not_exposed`
+  takes no `resource`: nothing reads one, and a public bucket is reported whether or not it
+  is declared not exposed.
+- `data.backups[].resource`, naming the bucket or instance that holds backups; it takes
+  `buckets` and `sql`. It is optional beside `where` and `account` and keeps the rule of
+  `account`: it may name a project outside scope, and the coverage row then says
+  "declared, outside scope, not verified" ("Identity, references and validation" above).
+- `accepted_risks[].subject`, for a finding whose definition declares a resource subject
+  kind: the subject forms of the collector, parsed per kind (`cloud_level`, `cloud_member`,
+  `service_account`, `firewall`, `sql_instance`, `bucket`, `audit_exemption`, `log_route`:
+  [gcp-collector.md](gcp-collector.md), "As built in step 5"). A `folders/` or
+  `organizations/` subject is accepted only when an organization root exists. The subject
+  must lie in the entry's `asset`, as the report pairs them: with a project as the asset, in
+  that project; with an organization root, in a project under it, in a folder, or on that
+  organization. A cloud subject on an asset that is neither exits 3 too. Intake tells that a
+  project is under an organization only by locator; which organization holds it is read in
+  Recon.
+
+The project in a locator must fall under a declared `cloud` root and not under an
+`exclude`, except for `data.backups[].resource` as said. An unknown kind, a locator with a
+missing part or a wildcard, a kind a key does not take, and an `exposed_on_purpose` entry
+with both or neither of `url` and `resource` exit 3 at intake, naming the entry.
+
+A cloud root's own `assets` entry takes one setting, `quota_project: <project-id>` (decided
+2026-12-08): a GCP project id equal to the project root or under the organization root, and not
+excluded, or intake exits 3. It is taken by no other kind and by no asset that is not a root. It is a scope decision
+recorded in the file and the audit log, never a credential. Without it scheck sends no
+quota-project header; the credential file's own quota project is never used
+([gcp-collector.md](gcp-collector.md), "Credentials").
+
+A key of `access.admins` may also be a `cloud` root as written under `roots`: the people
+expected to hold Owner or Editor in that project or organization. An organization's entry
+applies to the projects read under it; a project that is also a root of its own uses its own
+entry when it has one (decided 2026-12-08), for the roles on that project; a project root with
+no entry does not use an organization root's, since its binding does not say which organization
+holds it. A person listed under a cloud root needs a
+Workspace or `google` address, as an admin of a tenant needs an identifier for it. A
+person's `google` list holds Google account addresses that are not Workspace addresses (a
+personal account used in Google Cloud); it follows the list rules of `workspace` and
+`github` ("People" below: never empty, never a single value), and an address appears only
+once across every handle's `workspace` and `google` lists together, since attribution matches
+over both. A `user:` member of a cloud policy is attributed to a person by an exact,
+case-folded match against `workspace` and `google` together; display names are never used.
+A `data.matters_most` entry naming a cloud root raises the cloud configuration, identity,
+secrets and data findings on it (an organization root, on every project read under it),
+capped at high; logging findings never move ("Severity in context").
 
 **People.** `people` is a map from a handle to an account holder's kind and identifiers.
 Every other key that names a person uses the handle, except `authorization.by`, which is
@@ -808,6 +942,10 @@ it to that list, with none of the target's documented artefacts.
   Workspace tenant, a login for a GitHub organization), or the comparison could never
   find them. `kind: ""`, which the recon stanza prints, exits 3 asking for the kind.
   A marker scheck printed in place of a hidden value is never accepted as a value.
+- From 0.0.3 G1 (step 5): a key of `access.admins` may be a `cloud` root, written as under
+  `roots` or by its `assets` name (a cloud asset that is not a root exits 3), and `people[].google`
+  and the resource locator are validated as "Cloud resources" says. A person listed for a cloud
+  root needs a `workspace` or `google` address.
 - `access.mfa[].enforced` is one of `everyone`, `admins`, `some`, `none` or `unknown`;
   `true` and `false` exit 3 as ambiguous; a tenant appears at most once.
 - `access.mfa[].sign_in` is one of `google`, `another_provider` or `unknown`; `yes`, `no`,
@@ -886,8 +1024,8 @@ nobody listed, so the engagement's adjustments are a closed table:
 
 | Rule | Source | Moves | Step | Past high |
 |---|---|---|---|---|
-| `exposed_on_purpose` | the declaration, `intent.exposed_on_purpose[i]` | exposure findings on that exact URL or service | to `info` | n/a |
-| `data_matters_most` | the indexed declaration, `data.matters_most[i]`; the readout prints that entry's `what` | findings on that asset in the identity and access, secrets, data stores and external surface areas; on a Workspace tenant, its identity findings; on a host, the host access findings whose definitions carry the flag below, and the findings in the secrets area | +1 | no: stops at high |
+| `exposed_on_purpose` | the declaration, `intent.exposed_on_purpose[i]` | exposure findings on that exact URL, service or (0.0.3 G1) cloud resource | to `info` | n/a |
+| `data_matters_most` | the indexed declaration, `data.matters_most[i]`; the readout prints that entry's `what` | findings on that asset in the identity and access, secrets, data stores and external surface areas, and (0.0.3 G1) on a cloud asset the cloud configuration area, each definition naming the raise, never logging; on a Workspace tenant, its identity findings; on a host, the host access findings whose definitions carry the flag below, and the findings in the secrets area | +1 | no: stops at high |
 | `deploys_to:production` | the declaration, `assets.<repo>.deploys_to` | branch protection, workflow token, deploy key and `pull_request_target` findings on that repository | +1 | no: stops at high |
 | `exposure:internet` | the host's context, `assets.<host>.context.exposure: internet` | `db.listens_unfiltered`, `svc.listens_beyond_declared` (E9 step 5a), `svc.sensitive_listens_unfiltered` (0.0.3 G5) and `php.fix_missing` (0.0.3 G8) only | +1 | no: stops at high |
 | `contradiction` | the declaration the observation disproves (`access.mfa[i]`, an intent audience, `expected_services`) | the finding for the weakness declared absent | +1 | yes |
@@ -915,7 +1053,12 @@ not named here does not exist.
 
 - **Exposed on purpose** applies only to exposure findings: those whose whole claim is
   that a URL answers or names its software (reachable, version or technology
-  disclosed), on that exact URL. A finding about what the response contains (a secret,
+  disclosed), on that exact URL; and, from 0.0.3 G1, that a named resource is
+  readable by anyone (`gcp.bucket_public`), on that exact resource, declared by its
+  locator ("Cloud resources"); the report words it "You declared this bucket public on
+  purpose: <reason>". The row moves a resource only for a definition whose subject kind is
+  `bucket` and which is such a finding. The high anchor "a bucket readable by anyone, not declared
+  public" assumes the second. A finding about what the response contains (a secret,
   a file, a debug page) is not one, and neither is a contradiction of a declared
   restriction (`web.restricted_reachable`), though its claim is that a URL answers. Every finding definition declares whether it is
   one (`exposure_finding`). Secrets, TLS and configuration findings on the same asset
@@ -974,6 +1117,8 @@ abstains. This list is complete; a rule that reads a date and is not here is a d
 | A certificate's expiry and its 14-day window | The TLS read |
 | `node.line_unsupported` (R9, 0.0.3 G8): a Node.js line the table holds a fix for (22, 24, 26) is supported until its table date (2027-04-30, 2028-04-30, 2029-04-30), the date compared as the left-person rule compares a `left` date (`finding.LeftAt`, in UTC). A line the table does not hold (18, 20, 21, 23, 25) is end of life with no clock | The host's collection: the start and the end of the session that read its packages (the kept envelope's `run.started` and `duration_ms`). Date not passed at the last read: disproved. Passed at the first read: fires. Within the read: abstains `unavailable:eol_within_collection`. No recorded time: abstains `unavailable:collection_time` |
 | `security.txt` `Expires` | The `security.txt` read |
+| A service account key's `validBeforeTime`, and the age the excerpt shows (`gcp.sa_key_user_managed`, 0.0.3 G1) | The collection time of that account's key list read. A `validAfterTime` later than that time plus 5 minutes is malformed and the rule abstains; no recorded time abstains `unavailable:collection_time` |
+| An IAM binding's expiry condition, `request.time < timestamp("…")` (0.0.3 G1) | The collection time of the policy read that carried it. Any other condition is not interpreted (`unavailable:iam_condition`) |
 | `identity.unexpected_admin` for a person with a `left` date | The reads the left-person rule uses for that account (the owners reads on GitHub, the users reads on Workspace): handed to offboarding once the date has passed; while it falls within collection or a read has no recorded time, the rule abstains with the left-person rule's reason rather than judge the account as a current person's |
 | An acceptance's expiry | One time per acceptance, for its outcome and every instance it covers alike: the latest collection time among the reads its matched findings cite; for a host finding, the host's collection, the start of the session that collected it. Never the run's first start. When any matched finding's reads carry no recorded time, the acceptance is undecided (`rule_not_decided`) and every instance it covers stays open |
 
@@ -1006,6 +1151,7 @@ The excerpt states the comparison in dated words, each against its own read:
 | Stale account | "last sign-in 2026-06-01, 121 days before the account read of 2026-09-30" |
 | Never signed in | "created 2026-08-20, no sign-in as of the account read of 2026-09-30 (41 days)" |
 | Certificate | "certificate expires 2026-10-20, 6 days after the TLS read of 2026-10-14" |
+| Service account key (0.0.3 G1) | "created 2024-03-02, 1,011 days before the key read of 2026-12-08" |
 
 A resume re-judges persisted evidence, so this holds from step 1d; a resume keeps
 nothing older than 7 days ([runs.md](runs.md), "Stop and resume"; built, step 8).
@@ -1033,10 +1179,10 @@ against them:
 
 | Base | Means | Anchors |
 |---|---|---|
-| critical | Anyone on the internet can use it now, with no further step, and gets credentials, code execution or the tenant; or a high that someone with no right to it can use now, or that the company believes is handled (reached only by the raises the table marks, "Severity in context"). | a usable empty password: an account with an empty password that sshd accepts empty passwords for (`accounts.empty_password_remote`, a multi-fact rule, E9); a credential in a public repository or its history; a credential of a kind never meant for a browser (a private key, `sk_live_`, a GitHub or npm token, a Google refresh token or client secret) served in a public web response; a `pull_request_target` workflow that checks out the pull request's head with a write token, on a public repository, where anyone can open one |
-| high | One common attacker step away (a phished or stuffed password, an account at a provider, read access already given to someone) from accounts, data or the domain's name. | an empty password on an account with a login shell (usable locally under the distribution's default PAM; remote use not shown); 2-step verification not enforced at the identity provider; an admin without 2-step verification; a person who left still active (+1 `attribute:admin`, and +1 `attribute:production_write` when they can still push to a production repository); a super admin or owner nobody can name; a credential in a private repository or its history (scheck cannot tell whether it is live, and must not try); the GCP Owner role (`roles/owner`) on a service account; a bucket readable by anyone, not declared public; a write-all default workflow token with actions not pinned to a commit; a subdomain pointing at a provider that says nothing is set up there, where anyone can claim the name; SPF that authorizes any sender (`+all`, a bare `all`); a DKIM key short enough to factor (RSA under 1024 bits) |
-| medium | Weakens a control or widens what a compromise reaches; needs a further condition. | a write deploy key (+1 `deploys_to:production`); password SSH (+1 `exposure:internet` by the host collector); DMARC not enforced on a domain that sends or shows mail use; an OAuth app with a broad scope (+1 `attribute:admin_grantor`); a named person who is a super admin or owner but not listed under `access.admins`; a contractor or shared account that is one; more super admins or owners than the tenant needs; a human with the GCP Owner or Editor role not declared an admin; a write-all default workflow token, alone; a name pointing at an outside name that does not exist, at a provider with no takeover entry; a page declared reachable only from a VPN or LAN that answered from the internet (+1 `contradiction`); a database listening on a non-loopback address that the host firewall does not restrict (`db.listens_unfiltered`; +1 `exposure:internet`, +1 `contradiction`; ceiling high); a remote-administration service in R6's table listening the same way (`svc.sensitive_listens_unfiltered`, 0.0.3 G5; +1 `unauthenticated_default` for Docker's API without TLS and etcd, +1 `exposure:internet`, +1 `contradiction`; ceiling high); a PHP web package below its source's fix for the October 2026 flaws (`php.fix_missing`, 0.0.3 G8; +1 `attribute:serves_web`, +1 `exposure:internet`; ceiling high) and the Node.js equivalents (`node.fix_missing`, `node.line_unsupported`; no raises) |
-| low | Hardening that matters mostly alongside another weakness. | missing HSTS; pending updates of unknown class; a certificate that fails verification; a version number disclosed (to `info` when exposed on purpose); a non-sending domain not locked down; a session cookie without `Secure` or `HttpOnly`; plain HTTP not redirected (+1 `attribute:password_form`); actions not pinned, alone; a declared service listening beyond its declared audience (`svc.listens_beyond_declared`, E9 step 5a; fires only against a declaration, so always +1 `contradiction`: medium, high on an internet host; ceiling high) |
+| critical | Anyone on the internet can use it now, with no further step, and gets credentials, code execution or the tenant; or a high that someone with no right to it can use now, or that the company believes is handled (reached only by the raises the table marks, "Severity in context"). | a usable empty password: an account with an empty password that sshd accepts empty passwords for (`accounts.empty_password_remote`, a multi-fact rule, E9); a credential in a public repository or its history; a credential of a kind never meant for a browser (a private key, `sk_live_`, a GitHub or npm token, a Google refresh token or client secret) served in a public web response; a `pull_request_target` workflow that checks out the pull request's head with a write token, on a public repository, where anyone can open one; a role that gives control of a project, folder or organization granted to anyone (`gcp.public_admin_binding`, 0.0.3 G1) |
+| high | One common attacker step away (a phished or stuffed password, an account at a provider, read access already given to someone) from accounts, data or the domain's name. | an empty password on an account with a login shell (usable locally under the distribution's default PAM; remote use not shown); 2-step verification not enforced at the identity provider; an admin without 2-step verification; a person who left still active (+1 `attribute:admin`, and +1 `attribute:production_write` when they can still push to a production repository); a super admin or owner nobody can name; a credential in a private repository or its history (scheck cannot tell whether it is live, and must not try); the GCP Owner role (`roles/owner`) on a service account (`gcp.sa_owner`); a bucket readable by anyone, not declared public (`gcp.bucket_public`); a Cloud SQL database whose authorized networks admit `0.0.0.0/0` or a prefix of `/8` or shorter (`gcp.sql_public_authorized_networks`, ceiling high); a project, folder or organization granting any other role to anyone (`gcp.public_binding`); a person's Owner or Editor role that no `people` handle names (`identity.unattributed_admin` on a cloud asset); a write-all default workflow token with actions not pinned to a commit; a subdomain pointing at a provider that says nothing is set up there, where anyone can claim the name; SPF that authorizes any sender (`+all`, a bare `all`); a DKIM key short enough to factor (RSA under 1024 bits) |
+| medium | Weakens a control or widens what a compromise reaches; needs a further condition. | a write deploy key (+1 `deploys_to:production`); password SSH (+1 `exposure:internet` by the host collector); DMARC not enforced on a domain that sends or shows mail use; an OAuth app with a broad scope (+1 `attribute:admin_grantor`); a named person who is a super admin or owner but not listed under `access.admins`; a contractor or shared account that is one; more super admins or owners than the tenant needs; a human with the GCP Owner or Editor role not declared an admin (`identity.unexpected_admin` on a cloud asset); the Editor role on a service account (`gcp.sa_editor`, +1 `attribute:runs_workload`); a user-managed service account key (`gcp.sa_key_user_managed`, +1 `attribute:privileged_account`); a firewall rule that lets the whole internet reach an administration or database port of an instance with an external address (`gcp.firewall_admin_port_open`, `gcp.firewall_db_port_open`, ceiling high); automated backups off for a Cloud SQL instance (`gcp.sql_backups_disabled`, a data finding); a declared backup bucket with no versioning and no retention (`gcp.backup_bucket_unprotected`); a personal Google account among a company project's members and a project with no organization (`gcp.personal_account_member`, `gcp.project_without_organization`, +1 `attribute:primitive_role` or `attribute:personal_owner`); a member exempted from audit logs, or Data Access audit logs dropped before they are stored (`gcp.audit_exempted_member`, `gcp.audit_logs_excluded`); a write-all default workflow token, alone; a name pointing at an outside name that does not exist, at a provider with no takeover entry; a page declared reachable only from a VPN or LAN that answered from the internet (+1 `contradiction`); a database listening on a non-loopback address that the host firewall does not restrict (`db.listens_unfiltered`; +1 `exposure:internet`, +1 `contradiction`; ceiling high); a remote-administration service in R6's table listening the same way (`svc.sensitive_listens_unfiltered`, 0.0.3 G5; +1 `unauthenticated_default` for Docker's API without TLS and etcd, +1 `exposure:internet`, +1 `contradiction`; ceiling high); a PHP web package below its source's fix for the October 2026 flaws (`php.fix_missing`, 0.0.3 G8; +1 `attribute:serves_web`, +1 `exposure:internet`; ceiling high) and the Node.js equivalents (`node.fix_missing`, `node.line_unsupported`; no raises) |
+| low | Hardening that matters mostly alongside another weakness. | missing HSTS; a Cloud SQL database that accepts unencrypted connections (`gcp.sql_ssl_not_required`, +1 `attribute:public_ip_direct`); Data Access audit logs off for storage and databases (`gcp.data_access_logs_off`); pending updates of unknown class; a certificate that fails verification; a version number disclosed (to `info` when exposed on purpose); a non-sending domain not locked down; a session cookie without `Secure` or `HttpOnly`; plain HTTP not redirected (+1 `attribute:password_form`); actions not pinned, alone; a declared service listening beyond its declared audience (`svc.listens_beyond_declared`, E9 step 5a; fires only against a declaration, so always +1 `contradiction`: medium, high on an internet host; ceiling high) |
 | info | Context or cleanup, not a weakness; listed apart, never ranked. | anything lowered by `exposed_on_purpose`; security-header hygiene beyond HSTS; a missing or expired `security.txt`; a 1024-bit DKIM key; a public name resolving to a private address; a stale record inside your own roots; a certificate expiring within 14 days |
 
 A declared admin who holds Owner is a note for the readout, not a finding. Of the
@@ -1251,6 +1397,7 @@ condition holds on what Recon read. Rules the engagement can read but that will 
 - When `intent.not_exposed` has URLs and the vantage is not `internet`: "`web.restricted_reachable` will not be judged for <n> URLs under `intent.not_exposed`: this run's vantage is <not given|vpn|lan>; run with `--vantage internet` from a network outside your VPN and office."
 - "`svc.listens_beyond_declared` on `<host>` will not be judged: no service on this host is declared for localhost, lan or vpn (`expected_services`)." It is also named when entries exist but none has a narrow audience.
 - "`workspace.external_forwarding` on `<asset>` will not be judged: `authorization.mailboxes` authorizes no mailbox, so no forwarding settings are read."
+- Per bound cloud root (0.0.3 G1, worded by `gcp.NotJudged`): "`identity.unexpected_admin` on `<asset>` will not be judged: `access.admins` has no entry for it, so scheck cannot tell an expected Owner or Editor from an unexpected one."; when only project roots under an organization root have entries, "`identity.unexpected_admin` on `<asset>` will be judged only for roles on <projects>: `access.admins` has no entry for the root itself, so Owner or Editor held anywhere else in it is not judged expected or unexpected."; when no `people` entry gives a Workspace or Google address, "`identity.unattributed_admin` on `<asset>` will not be judged: no `people` entry gives a Workspace or Google address, so scheck cannot say whose the accounts holding Owner or Editor are."; and for a project root with an organization or folder parent, "Roles granted above `<asset>` will not be read: its folder's and organization's policies are read only under an organization root, so Owner or Editor granted there is not judged."
 
 Declarations that are absent and change what is raised or ranked:
 
@@ -1264,8 +1411,8 @@ Declarations that are absent and change what is raised or ranked:
 R1, R2 and R6 are left off the list on purpose.
 
 The Plan document, `plan.json`, lists each host's planned and disabled checks, each GitHub
-root's repository order and each Workspace tenant's account order above, and the
-not-judged list. Its `checklist` stays empty: a rule family's order is the rules' own, and
+root's repository order, each Workspace tenant's account order and each cloud root's
+project order (`gcp`, 0.0.3 G1) above, and the not-judged list. Its `checklist` stays empty: a rule family's order is the rules' own, and
 context narrows none of them in 0.0.2.
 
 **Follow-up reads** (built, E9 step 7). A follow-up is a row of a static table
@@ -1367,12 +1514,12 @@ the tests catch, not an outcome.
 
 ## Context notes
 
-Built (E9 step 5b). A context note says that the evidence
+Built (E9 step 5b; C4, 0.0.3 G1 step 5). A context note says that the evidence
 and a declaration disagree, or that a declaration reached nothing. It is not a finding.
 Its shape is `{kind, source, detail}`: no id, no severity, never a change to the exit
 code. It prints in the readout and under `notes` in JSON ([report.md](report.md),
-"Findings"); a C3 note is also on its area's row as `context_notes`. `kind` is `context_workspace_domain`, `context_deploys_to` or
-`context_not_used`; `source` names the declaration or asset it is about. A note is never
+"Findings"); a C3 note is also on its area's row as `context_notes`. `kind` is `context_workspace_domain`, `context_deploys_to`,
+`context_not_used` or `context_backups`; `source` names the declaration or asset it is about. A note is never
 made from a population scheck did not read, and never contradicts a finding: it does not
 restate one, move a severity or turn a row *assessed*.
 
@@ -1440,6 +1587,16 @@ has an organization Actions secret named `X`". A CNAME name an exclusion dropped
 | `email` | the Workspace users read: accounts neither suspended nor archived whose mailbox is set up | "*N* accounts in `google-workspace:example.com` have a Gmail mailbox" ("1 account ... has"; "at least *N*" when the users read was not whole, counting only accounts known neither suspended nor archived) |
 
 No `run:` script is matched, and `ghs.googlehosted.com` is not a cloud name.
+
+- **C4 `context_backups`** (0.0.3 G1, built in step 5: `notes.go`, `backupNotes`, from
+  `gcp.BackupPlaces`), `source` `data.backups[i]`. Two notes. A declared backup bucket missing
+  from a complete bucket list of its project: "`data.backups[i]` names bucket X in <project>,
+  and the bucket list for <project> has no such bucket.", only on a complete list. Backups in
+  the project of the database they back up, when a Cloud SQL list that was read names an
+  instance in the declared bucket's project: "`data.backups[i]` names bucket X in <project>,
+  which also holds a Cloud SQL instance. Your backups are in the same project as the database
+  they back up; one compromised Owner can delete both." A project that was not read gives no
+  note.
 
 ## Reachability and vantage
 
@@ -1590,7 +1747,9 @@ host-collector.md §7.1), `fw.ufw`, `fw.nft`, `fw.firewalld`, `fw.iptables_backe
 the host's `expected_services`. The host's `exposure` is the severity table's input, not the
 rule's.
 
-*The database table* (`DatabasesVersion` 2026-10-31) names the processes by the kernel's
+*The database table* (`DatabasesVersion` `2026-10-31+ports:2026-12-08`: its ports and
+names come from the shared port list `internal/ports`, which the GCP firewall rule reads too)
+names the processes by the kernel's
 command name (15 characters, as `ss` prints it) and the ports they use:
 
 | Process | Ports |
@@ -1873,8 +2032,8 @@ services instead of databases, and it needs no declaration: a service in the tab
 listens beyond loopback with nothing in front of it is reported whatever
 `expected_services` says. It judges Linux hosts and reads what R1 reads (`net.listeners`,
 the four firewall readings, `os.release`, the host's `expected_services`); a macOS host
-gets no verdict. Its table is versioned data (`SensitiveServicesVersion`, `2026-10-24.2`;
-a change to it changes the version). A listener matches on the process name the kernel
+gets no verdict. Its table is versioned data (`SensitiveServicesVersion`, `2026-10-24.2+ports:2026-12-08`, its ports, protocols and
+names from the shared port list `internal/ports`; a change to either changes the version). A listener matches on the process name the kernel
 shows (cut at 15 characters) and, where the row lists ports, on the port:
 
 | Class | Process | Port | `unauthenticated_default` +1 |

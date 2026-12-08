@@ -1,0 +1,107 @@
+# =============================================================================
+#  gcp.yaml: one Google Cloud project, read only
+# =============================================================================
+#
+#  The other surfaces are in docs/examples/README.md. An organization root,
+#  gcp:organizations/<number>, reads every project the organization holds;
+#  start with one project.
+#
+#  WHAT THIS CHECKS
+#  ----------------
+#    * who holds Owner and Editor, against access.admins below, including a
+#      personal Google account (people[].google) and a contractor
+#    * service accounts holding Owner or Editor, and their long-lived keys
+#    * storage buckets anyone can read; a bucket declared public on purpose
+#      below is lowered, not hidden
+#    * firewall rules that open SSH, another administration port or a
+#      database port to the internet
+#    * Cloud SQL instances open to wide networks, without encryption or
+#      automated backups
+#    * whether a declared backup bucket keeps old versions or a retention rule
+#    * audit logs that are dropped or never written
+#
+#  scheck reads settings, never data: it does not open a bucket, a database
+#  or a secret. It sends only its declared reads.
+#
+#  HOW TO READ THE RESULT
+#  ----------------------
+#    header   a Credential or Warning line: which of 14 write and data-read
+#             permissions Google says the credential holds. A Warning is not
+#             a finding; it is about how scheck was set up.
+#    people   identity.unexpected_admin, identity.unattributed_admin,
+#             identity.external_admin, gcp.personal_account_member.
+#    cloud    gcp.bucket_public, gcp.public_binding, gcp.sa_owner,
+#             gcp.sa_editor, gcp.sa_key_user_managed, gcp.firewall_*,
+#             gcp.sql_*.
+#    exit     1 = findings, 2 = a limit or a refused read cut the run short.
+#             A missing permission is a coverage gap, with the role to add.
+#
+#  ONE-TIME SETUP
+#  --------------
+#  1. Grant the credential, on the project (or the organization for an
+#     organization root), these two roles and nothing else:
+#
+#       Security Reviewer  roles/iam.securityReviewer
+#       Browser            roles/browser
+#
+#     Optional: Organization Policy Viewer (roles/orgpolicy.policyViewer,
+#     the likely role; not yet confirmed against a live project) lets
+#     scheck read whether public access prevention is enforced from above
+#     for a bucket that inherits it.
+#  2. Use a service account made for the assessment, or your own login:
+#
+#       export GOOGLE_APPLICATION_CREDENTIALS=/path/to/credential.json
+#
+#     or leave it unset to use the file `gcloud auth application-default
+#     login` writes. The same variable is shared with Workspace. The
+#     credential never goes in this file; scheck refuses one here.
+#  3. Delete a key you made for the assessment when it ends.
+#
+#  A user credential may need a quota project for some reads. scheck never
+#  uses the one in the credential file; set quota_project below to a project
+#  under this root if Google asks for one.
+#
+#  RUN
+#  ---
+#    scheck run docs/examples/gcp.yaml --stop-after intake
+#    scheck run docs/examples/gcp.yaml --stop-after plan
+#    scheck run docs/examples/gcp.yaml
+# =============================================================================
+
+schema: 1
+engagement:
+  name: gcp-lab
+  operator: yourname
+  timezone: Europe/Madrid
+  trigger: routine
+
+roots:
+  - cloud: gcp:yourlab-prod
+
+assets:
+  prod:
+    cloud: gcp:yourlab-prod
+    # quota_project: yourlab-prod   # only if Google asks for a quota project
+
+people:
+  you:   {kind: employee, workspace: [admin@yourlab.example]}
+  # A personal Google account someone uses in Google Cloud.
+  alice: {kind: contractor, org: the agency, google: [alice.dev@gmail.com]}
+
+access:
+  admins:
+    # Who should hold Owner or Editor in the project.
+    prod: [you]
+
+data:
+  backups:
+    - where: Google Cloud bucket yourlab-db-backups in yourlab-prod
+      resource: gcp:yourlab-prod/buckets/yourlab-db-backups
+
+intent:
+  exposed_on_purpose:
+    # A bucket that is public on purpose. Only gcp.bucket_public on this
+    # bucket is lowered.
+    - resource: gcp:yourlab-prod/buckets/yourlab-downloads
+      audience: internet
+      reason: public downloads for customers

@@ -7,32 +7,42 @@ import (
 	"strings"
 
 	"github.com/b87/scheck/internal/check"
+	sharedports "github.com/b87/scheck/internal/ports"
 )
 
 // DatabasesVersion identifies the database table: a change to it changes
-// what R1 reads as a database (docs/spec/engagement.md, R1).
-const DatabasesVersion = "2026-10-31"
+// what R1 reads as a database (docs/spec/engagement.md, R1). The ports are
+// the shared table's (internal/ports), whose version it carries.
+const DatabasesVersion = "2026-10-31+" + sharedports.Version
 
 // database is one database program as the kernel names its process
-// (comm, cut at 15 characters), and the ports it counts on: nil for any.
+// (comm, cut at 15 characters), keyed into the shared table: portsOnly
+// says it counts only on that row's ports, else on any port.
 type database struct {
-	process string
-	ports   []int
+	process   string
+	key       string
+	portsOnly bool
 }
 
 // databases are matched by process first, then by port.
 var databases = []database{
-	{"postgres", nil}, {"mysqld", nil}, {"mariadbd", nil}, {"redis-server", nil}, {"valkey-server", nil},
-	{"mongod", nil}, {"memcached", nil}, {"clickhouse-serv", nil}, {"clickhouse", nil}, {"influxd", nil},
-	{"couchdb", nil}, {"beam.smp", []int{5984}},
+	{"postgres", "postgres", false}, {"mysqld", "mysql", false}, {"mariadbd", "mysql", false}, {"redis-server", "redis", false}, {"valkey-server", "redis", false},
+	{"mongod", "mongodb", false}, {"memcached", "memcached", false}, {"clickhouse-serv", "clickhouse", false}, {"clickhouse", "clickhouse", false}, {"influxd", "influxdb", false},
+	{"couchdb", "couchdb", false}, {"beam.smp", "couchdb", true},
 	// Elasticsearch and OpenSearch run their bundled JVM, so the kernel names
 	// the process java; only its two ports make it a data store.
-	{"java", []int{9200, 9300}},
+	{"java", "elasticsearch", true},
 }
 
 // tablePorts are the ports of the table's databases: an owner that is not
 // shown there may be one.
-var tablePorts = []int{5432, 3306, 33060, 6379, 27017, 11211, 8123, 9000, 8086, 5984, 9200, 9300}
+var tablePorts = func() []int {
+	var out []int
+	for _, d := range sharedports.Databases() {
+		out = append(out, d.Ports...)
+	}
+	return out
+}()
 
 // containerOwners publish a container's port: their rules bypass the host
 // firewall, and the service behind them is not known.
@@ -50,7 +60,7 @@ var tcpOnly = []string{"java"}
 
 func isDatabase(l listener) bool {
 	for _, d := range databases {
-		if d.process == l.process && (d.ports == nil || slices.Contains(d.ports, l.port)) &&
+		if d.process == l.process && (!d.portsOnly || slices.Contains(sharedports.Lookup(d.key).Ports, l.port)) &&
 			(l.proto == "tcp" || !slices.Contains(tcpOnly, d.process)) {
 			return true
 		}

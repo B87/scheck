@@ -91,7 +91,7 @@ func (b *builder) coverage() []Row {
 				row.DeclaredNotVerified = append(row.DeclaredNotVerified, Note{Kind: "declared_not_verified", Source: d.Source, Detail: d.Detail})
 			}
 		}
-		rows = append(rows, withFixedList(row, area))
+		rows = append(rows, withFixedList(row, area, b.builtFixed(area)))
 	}
 	for _, tool := range b.in.OtherTools {
 		rows = append(rows, Row{Area: "other_saas", Tool: tool, Mark: "not_assessed",
@@ -110,7 +110,10 @@ func (b *builder) judged(area finding.Area) []AssetInput {
 			out = append(out, a)
 			continue
 		}
-		if (a.Collector == "web" || ((a.Collector == "github" || a.Collector == "workspace") && len(a.Judged) > 0)) && feeds(area, a) && (area == finding.AreaExternal || area == finding.AreaEmail || area == finding.AreaWeb || area == finding.AreaSecrets || area == finding.AreaIdentity || area == finding.AreaCICD) {
+		// Logging is judged only by a collector that words a plan for it (the
+		// GCP audit log rules): a Workspace tenant feeds the row with none.
+		logging := area == finding.AreaLogging && planOf(a, area) != nil
+		if (a.Collector == "web" || (a.Label != "" && len(a.Judged) > 0)) && feeds(area, a) && (area == finding.AreaExternal || area == finding.AreaEmail || area == finding.AreaWeb || area == finding.AreaSecrets || area == finding.AreaIdentity || area == finding.AreaCICD || area == finding.AreaCloud || area == finding.AreaData || logging) {
 			out = append(out, a)
 		}
 	}
@@ -128,15 +131,22 @@ func (b *builder) areaRow(area finding.Area) Row {
 			continue
 		}
 		fed = append(fed, a.Name)
-		if a.Collector == "github" || a.Collector == "workspace" {
+		if a.Label != "" {
 			if a.InventoryRead {
 				read++
 			}
 			// A judged Workspace tenant's logging limits are the area's
 			// fixed list, printed once.
 			// "Inventory only" is a limit on an inventory that was read.
-			if a.InventoryRead && (a.Collector != "workspace" || len(a.Judged) == 0) {
-				detail := a.Name + ": inventory only; no " + map[string]string{"github": "GitHub", "workspace": "Workspace"}[a.Collector] + " security control was assessed"
+			switch {
+			case !a.InventoryRead || a.Collector == "workspace" && len(a.Judged) > 0:
+			case len(a.Judged) > 0 || a.Collector == "gcp" && slices.ContainsFunc(b.in.Assets, func(x AssetInput) bool { return x.ID == a.ReadWith && len(x.Judged) > 0 }):
+				// A collector that judged other areas, for this asset or
+				// with its root, built no rule here.
+				detail := a.Name + ": no " + a.Label + " rule for this area is built in this version"
+				row.Reasons = appendReason(row.Reasons, ReasonDetail{Reason: "no_rule", Detail: detail})
+			default:
+				detail := a.Name + ": inventory only; no " + a.Label + " security control was assessed"
 				row.Reasons = appendReason(row.Reasons, ReasonDetail{Reason: "no_rule", Detail: detail})
 			}
 			if a.NetworkPrincipal != nil {

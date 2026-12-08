@@ -33,24 +33,28 @@ type Entry struct {
 	// expiry, never a staff address
 	// (docs/spec/workspace-collector.md, "Mailbox authorization").
 	MailboxAuthorization *MailboxAuth `json:"mailbox_authorization,omitempty"`
-	Source               string       `json:"source,omitempty"`
-	Decision             string       `json:"decision"`
-	Detail               string       `json:"detail,omitempty"`
-	Status               int          `json:"status,omitempty"`
-	Attempt              int          `json:"attempt,omitempty"`
-	RetryOf              string       `json:"retry_of,omitempty"`
-	RedirectOf           string       `json:"redirect_of,omitempty"`
-	NextOf               string       `json:"next_of,omitempty"`
-	Page                 int          `json:"page,omitempty"`
-	BytesIn              int64        `json:"bytes_in,omitempty"`
-	Stored               int          `json:"bytes_stored,omitempty"`
-	OutputHash           string       `json:"output_sha256,omitempty"`
-	Redactions           int          `json:"redactions,omitempty"`
-	Truncated            bool         `json:"truncated,omitempty"`
-	Dropped              []Drop       `json:"dropped,omitempty"`
-	Headers              int          `json:"headers_dropped,omitempty"`
-	Answers              []string     `json:"answers,omitempty"`
-	DurationMS           int64        `json:"duration_ms,omitempty"`
+	// QuotaProject is the project a GCP read was charged to, from the
+	// engagement file's quota_project: a scope decision the audit records
+	// (docs/spec/gcp-collector.md, "Credentials").
+	QuotaProject string   `json:"quota_project,omitempty"`
+	Source       string   `json:"source,omitempty"`
+	Decision     string   `json:"decision"`
+	Detail       string   `json:"detail,omitempty"`
+	Status       int      `json:"status,omitempty"`
+	Attempt      int      `json:"attempt,omitempty"`
+	RetryOf      string   `json:"retry_of,omitempty"`
+	RedirectOf   string   `json:"redirect_of,omitempty"`
+	NextOf       string   `json:"next_of,omitempty"`
+	Page         int      `json:"page,omitempty"`
+	BytesIn      int64    `json:"bytes_in,omitempty"`
+	Stored       int      `json:"bytes_stored,omitempty"`
+	OutputHash   string   `json:"output_sha256,omitempty"`
+	Redactions   int      `json:"redactions,omitempty"`
+	Truncated    bool     `json:"truncated,omitempty"`
+	Dropped      []Drop   `json:"dropped,omitempty"`
+	Headers      int      `json:"headers_dropped,omitempty"`
+	Answers      []string `json:"answers,omitempty"`
+	DurationMS   int64    `json:"duration_ms,omitempty"`
 }
 
 // record writes an entry; a send line that cannot be written stops the

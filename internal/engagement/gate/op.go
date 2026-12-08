@@ -1,8 +1,10 @@
 package gate
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"net/url"
 	"path"
@@ -51,8 +53,9 @@ const (
 )
 
 // Class says what an op is for. A principal op reads who the credential is
-// (GitHub's /user), never a target; a credential exchange is the one POST
-// the gate allows (docs/spec/scope.md, "Methods and credentials").
+// (GitHub's /user), never a target; a credential exchange is a POST the
+// gate allows beside the two reviewed read-only classes below
+// (docs/spec/scope.md, "Methods and credentials").
 type Class string
 
 // The op classes.
@@ -61,6 +64,101 @@ const (
 	Principal          Class = "principal"
 	CredentialExchange Class = "credential_exchange" //nolint:gosec // an op class, not a credential
 )
+
+// PostClass names a reviewed read-only POST: a provider method that is a
+// POST by the provider's definition and changes nothing. The gate's
+// postClasses table owns its literal body, the URL templates it may be sent
+// to and the provider document that defines it; an op only names the
+// class, and no caller supplies a body (docs/spec/scope.md, "Methods and
+// credentials").
+type PostClass string
+
+// The reviewed read-only POST classes.
+const (
+	// GetIAMPolicy reads a Resource Manager project, folder or
+	// organization's IAM policy (docs/spec/gcp-collector.md, "Boundary").
+	GetIAMPolicy PostClass = "getIamPolicy"
+	// TestIAMPermissions asks which of a fixed list of write permissions
+	// the credential holds on a project: the credential check
+	// (docs/spec/gcp-collector.md, "The credential check").
+	TestIAMPermissions PostClass = "testIamPermissions"
+)
+
+// CredentialPermissionsVersion versions the credential check's
+// permission list; a change to the list changes it and the class's body
+// (docs/spec/gcp-collector.md, "Versioned data").
+const CredentialPermissionsVersion = "gcp-credential-permissions:2026-12-08" //nolint:gosec // a table version, not a credential
+
+// credentialPermissions is the credential check's list, in the order the
+// body names it. The body below is its literal JSON (op_test pins the
+// two together): no permission comes from a caller, a parameter or a
+// response.
+var credentialPermissions = []string{
+	"resourcemanager.projects.setIamPolicy", "resourcemanager.projects.delete",
+	"iam.serviceAccountKeys.create", "iam.serviceAccounts.actAs", "iam.serviceAccounts.getAccessToken",
+	"storage.buckets.setIamPolicy", "storage.objects.delete",
+	"storage.objects.get", "secretmanager.versions.access",
+	"compute.firewalls.update", "compute.instances.setMetadata",
+	"cloudsql.instances.update", "cloudsql.instances.delete",
+	"logging.sinks.update",
+}
+
+// CredentialPermissions is a copy of the credential check's list, for the
+// collector's recognition of the answer and its wording.
+func CredentialPermissions() []string { return slices.Clone(credentialPermissions) }
+
+// postClass is one reviewed class: its literal body, the compiled URL
+// templates it may be sent to, the binding it needs and the provider
+// document that defines the method as a read.
+type postClass struct {
+	body string
+	urls []string
+	auth Auth
+	doc  string
+}
+
+// postClasses is the registry of reviewed read-only POSTs, exactly two
+// (docs/spec/gcp-collector.md, "Boundary"). A POST op outside it is
+// refused, and its body is never anything but the literal here.
+// testIamPermissions goes to a project only: whether an organization
+// accepts it is unconfirmed, and the organization is not tested.
+var postClasses = map[PostClass]postClass{
+	GetIAMPolicy: {
+		body: `{"options":{"requestedPolicyVersion":3}}`,
+		urls: []string{gcpProjectIAMURL, gcpFolderIAMURL, gcpOrganizationIAMURL},
+		auth: GCPADC,
+		doc:  "https://docs.cloud.google.com/resource-manager/reference/rest/v3/projects/getIamPolicy",
+	},
+	TestIAMPermissions: {
+		body: `{"permissions":["resourcemanager.projects.setIamPolicy","resourcemanager.projects.delete",` +
+			`"iam.serviceAccountKeys.create","iam.serviceAccounts.actAs","iam.serviceAccounts.getAccessToken",` +
+			`"storage.buckets.setIamPolicy","storage.objects.delete","storage.objects.get","secretmanager.versions.access",` +
+			`"compute.firewalls.update","compute.instances.setMetadata","cloudsql.instances.update","cloudsql.instances.delete",` +
+			`"logging.sinks.update"]}`,
+		urls: []string{gcpCredentialTestURL},
+		auth: GCPADC,
+		doc:  "https://docs.cloud.google.com/resource-manager/reference/rest/v3/projects/testIamPermissions",
+	},
+}
+
+// checkPostClasses is the invariants test of the registry: every class has
+// a literal JSON body with no placeholder, at least one compiled URL, a
+// binding and a cited https provider document.
+func checkPostClasses() error {
+	for name, pc := range postClasses {
+		var v any
+		if name == "" || pc.body == "" || placeholder.MatchString(pc.body) || json.Unmarshal([]byte(pc.body), &v) != nil {
+			return fmt.Errorf("read-only POST class %q has no literal JSON body", name)
+		}
+		if len(pc.urls) == 0 || pc.auth == NoAuth {
+			return fmt.Errorf("read-only POST class %q names no URL or binding", name)
+		}
+		if !strings.HasPrefix(pc.doc, "https://") {
+			return fmt.Errorf("read-only POST class %q cites no provider document", name)
+		}
+	}
+	return nil
+}
 
 // Auth names how a credential binds to an op. The gate attaches it after
 // admission; a collector never holds one.
@@ -71,6 +169,10 @@ const (
 	NoAuth       Auth = ""
 	GitHubToken  Auth = "github_token"
 	WorkspaceADC Auth = "workspace_adc"
+	// GCPADC is the Google Cloud binding: the shared Google credential file
+	// exchanged for a cloud-platform token, and a project set the gate holds
+	// (docs/spec/gcp-collector.md, "Credentials", "Roots and binding").
+	GCPADC Auth = "gcp_adc"
 )
 
 // WorkspaceSurface names an optional Workspace read surface with its own
@@ -164,6 +266,20 @@ type List struct {
 	// tenant's domains, are read from these only, never from a contact
 	// address a user put on file.
 	UserIDs []string
+	// Scoped is the per-scope array of a Google aggregated list: Items is
+	// then an object keyed by scope (a zone or a region), each scope
+	// holding this array and an optional warning. The gate flattens the
+	// scopes' items before redaction; a scope's warning other than
+	// NO_RESULTS_ON_PAGE on an empty scope leaves the page incomplete
+	// ("scope_warning") (docs/spec/gcp-collector.md, "Reads and
+	// projections", "Pages"). Only a GCP read declares it.
+	Scoped string
+	// Warnings is a top-level array whose non-empty presence says the
+	// provider left part of the population out (an aggregated list's
+	// unreachables, Cloud SQL's warnings): the page is incomplete
+	// ("provider_warning"), and the array is never kept. Only a GCP read
+	// declares it.
+	Warnings string
 	// Next says how the list pages; nil for a list read in one response.
 	Next *Pages
 	// MaxPages is the most pages the gate reads; a list with pages left
@@ -229,6 +345,22 @@ const (
 	// CollaboratorLogin is a GitHub login asked about on a repository the
 	// subject names: only the permission read takes it (github_ci.go).
 	CollaboratorLogin
+	// GCPProject is a Google Cloud project id; GCPOrganization an
+	// organization's number; GCPParent a hierarchy parent,
+	// organizations/<n> or folders/<n>. Only a GCPADC op takes them, and the
+	// gate admits each from its own session (gcp.go).
+	GCPProject
+	GCPOrganization
+	GCPParent
+	// GCPFolder is a folder's number, admitted only from the organization
+	// walk's folders; GCPServiceAccount a service account's email, admitted
+	// only from the current service-account list of the same project
+	// (docs/spec/gcp-collector.md, "Admission of parameters").
+	GCPFolder
+	GCPServiceAccount
+	// GCPBucket is a Cloud Storage bucket's name, admitted only from the
+	// current bucket list of the same project.
+	GCPBucket
 )
 
 // Param is one typed parameter. An optional parameter may be left out; it
@@ -261,6 +393,9 @@ type Op struct {
 	Class   Class
 	Level   Level
 	Auth    Auth
+	// Post names the reviewed read-only POST class of a POST read, whose
+	// body the gate's registry holds; empty for any other op.
+	Post PostClass
 	// Surface is the compiled Workspace credential an op uses; the gate
 	// maps it to one scope, and a collector never names a scope.
 	Surface      WorkspaceSurface
@@ -334,6 +469,21 @@ type compiled struct {
 	// emptyNoContent, set only from the surface table, treats HTTP 204 with
 	// no body as {}. A collector cannot turn it on.
 	emptyNoContent bool
+	// google says the op reads a private Google JSON API under a Google
+	// credential binding: bodies are strict JSON objects, error bodies are
+	// replaced by fixed ones, and no header or hash of a body is kept. It
+	// is set from the binding, never by a collector.
+	google bool
+	// gcpBind is what a GCP op binds when it reads its asset itself: the
+	// project ("project") or the organization ("organization"); gcpWalk is
+	// what a GCP hierarchy list returns ("projects" or "folders"). Both are
+	// set from the compiled templates in gcp.go, never by a collector.
+	gcpBind, gcpWalk string
+	// gcpAccounts says the op lists a project's service accounts, whose
+	// kept emails admit that project's key lists (gcp.go); gcpBuckets that
+	// it lists a project's buckets, whose kept names admit that project's
+	// bucket policy reads.
+	gcpAccounts, gcpBuckets bool
 	// sig is a probe op's compiled signature.
 	sig *regexp.Regexp
 }
@@ -407,14 +557,24 @@ func checkDeclaration(op Op) (provider, error) {
 	switch op.Method {
 	case GET, HEAD, TLS:
 	case POST:
-		if op.Class != CredentialExchange {
-			return provider{}, errors.New("POST is allowed only for a credential exchange")
+		if op.Class == CredentialExchange && op.Post == "" {
+			break
+		}
+		pc, ok := postClasses[op.Post]
+		if op.Class != Read || !ok {
+			return provider{}, errors.New("POST is allowed only for a credential exchange or a reviewed read-only class")
+		}
+		if !slices.Contains(pc.urls, op.URL) || op.Auth != pc.auth {
+			return provider{}, fmt.Errorf("a %s POST goes only to its class's compiled URLs, with its binding", op.Post)
 		}
 	default:
 		return provider{}, fmt.Errorf("method %q is not GET, HEAD, TLS or POST", op.Method)
 	}
 	if op.Class == CredentialExchange && op.Method != POST {
 		return provider{}, errors.New("a credential exchange is a POST")
+	}
+	if op.Post != "" && op.Method != POST {
+		return provider{}, errors.New("only a POST names a read-only POST class")
 	}
 	if op.Class != Read && op.Class != Principal && op.Class != CredentialExchange {
 		return provider{}, fmt.Errorf("class %q is unknown", op.Class)
@@ -452,7 +612,7 @@ func parseTemplate(op Op) (c *compiled, rawQuery string, wholePath bool, err err
 // declareParams checks each parameter's name and type.
 func (c *compiled) declareParams(prov provider, wholePath bool) error {
 	for _, p := range c.Params {
-		if p.Name == "" || p.Type < Login || p.Type > CollaboratorLogin {
+		if p.Name == "" || p.Type < Login || p.Type > GCPBucket {
 			return fmt.Errorf("parameter %q has no type", p.Name)
 		}
 		if _, dup := c.types[p.Name]; dup {
@@ -587,13 +747,13 @@ func (u uses) subject() error {
 		inSubject[m[1]] = true
 	}
 	for _, m := range placeholder.FindAllStringSubmatch(c.scheme+"://"+c.host+c.path, -1) {
-		if !inSubject[m[1]] && !c.ciResource(m[1]) && !c.workspaceResource(m[1]) && !c.collaboratorResource(m[1]) {
+		if !inSubject[m[1]] && !c.ciResource(m[1]) && !c.workspaceResource(m[1]) && !c.collaboratorResource(m[1]) && !c.gcpResource(m[1]) {
 			return fmt.Errorf("{%s} picks the target but is not in the subject", m[1])
 		}
 	}
 	for _, kv := range c.query {
 		for _, m := range placeholder.FindAllStringSubmatch(kv[1], -1) {
-			if t := c.types[m[1]].Type; !inSubject[m[1]] && t != Cursor && t != Count && !c.ciResource(m[1]) && !c.workspaceResource(m[1]) {
+			if t := c.types[m[1]].Type; !inSubject[m[1]] && t != Cursor && t != Count && !c.ciResource(m[1]) && !c.workspaceResource(m[1]) && !c.gcpResource(m[1]) {
 				return fmt.Errorf("{%s} in the query is not a page or a cursor, so it must be in the subject", m[1])
 			}
 		}
@@ -620,7 +780,7 @@ func (c *compiled) checkResponse(prov provider) error {
 	if c.Method != TLS && c.MaxBytes <= 0 {
 		return errors.New("declares no size cap")
 	}
-	if !prov.web && c.Method == GET && len(c.Keep) == 0 && c.Class != CredentialExchange {
+	if !prov.web && (c.Method == GET || c.Post != "") && len(c.Keep) == 0 && c.Class != CredentialExchange {
 		return errors.New("declares no fields it keeps")
 	}
 	if err := c.checkCIResources(); err != nil {
@@ -630,6 +790,9 @@ func (c *compiled) checkResponse(prov provider) error {
 		return err
 	}
 	if err := c.checkWorkspaceOp(); err != nil {
+		return err
+	}
+	if err := c.checkGCPOp(); err != nil {
 		return err
 	}
 	if err := c.checkProbe(prov); err != nil {
@@ -750,10 +913,15 @@ func (c *compiled) validateBody() error {
 		return errors.New("accepts JSON and other types; a JSON op accepts only JSON")
 	}
 	c.json = jsonTypes > 0
+	c.google = op.Auth == WorkspaceADC || op.Auth == GCPADC
+	// Every GCP read is projected to its kept fields before redaction: a
+	// field outside them never reaches redaction, the audit log or the
+	// evidence file (docs/spec/gcp-collector.md, "Reads and projections").
+	c.projectFirst = c.projectFirst || op.Auth == GCPADC
 	if (len(op.Keep) > 0 || op.List != nil) && !c.json {
 		return errors.New("keeps fields or lists items, so it accepts only JSON")
 	}
-	if c.json && op.Method == GET && len(op.Keep) == 0 {
+	if c.json && (op.Method == GET || op.Post != "") && len(op.Keep) == 0 {
 		return errors.New("accepts JSON but declares no fields it keeps")
 	}
 	for _, k := range op.Keep {
@@ -788,6 +956,11 @@ func (c *compiled) validateBody() error {
 	case KindRepo, KindUser, KindOrgUnit, KindProject, KindOther, KindName:
 	default:
 		return fmt.Errorf("item kind %q is unknown", l.Kind)
+	}
+	for _, f := range []string{l.Scoped, l.Warnings} {
+		if f != "" && (op.Auth != GCPADC || !fieldPath.MatchString(f) || strings.Contains(f, ".")) {
+			return errors.New("only a GCP read declares a scoped array or a warnings field, each a top-level name")
+		}
 	}
 	if (l.Kind == KindName) != (l.Names != "") {
 		return errors.New("a list of name records, and only one, declares its names field")
@@ -868,6 +1041,9 @@ type Registry struct {
 // NewRegistry validates every op and refuses the list on the first broken
 // invariant, naming it.
 func NewRegistry(ops ...Op) (*Registry, error) {
+	if err := checkPostClasses(); err != nil {
+		return nil, err
+	}
 	r := &Registry{ops: map[string]*compiled{}}
 	for _, op := range ops {
 		c, err := validate(op)
@@ -885,6 +1061,19 @@ func NewRegistry(ops ...Op) (*Registry, error) {
 			}
 		}
 		r.ops[op.ID] = c
+	}
+	if slices.ContainsFunc(slices.Collect(maps.Values(r.ops)), func(c *compiled) bool { return c.Auth == GCPADC }) {
+		token, err := validate(gcpTokenOp())
+		if err != nil {
+			return nil, err
+		}
+		if _, exists := r.ops[token.ID]; exists {
+			return nil, errors.New("credential exchange id is reserved")
+		}
+		if err := r.checkGCPWalk(); err != nil {
+			return nil, err
+		}
+		r.ops[token.ID] = token
 	}
 	for _, c := range r.ops {
 		if c.Auth == WorkspaceADC {
@@ -993,6 +1182,36 @@ func bindValue(t ParamType, v string) (string, error) {
 	case CustomerID:
 		if !customerIDRE.MatchString(v) || v == "my_customer" {
 			return "", errors.New("not a stable customer id")
+		}
+		return v, nil
+	case GCPProject:
+		if !gcpProjectRE.MatchString(v) {
+			return "", errors.New("not a Google Cloud project id")
+		}
+		return v, nil
+	case GCPOrganization:
+		if !gcpNumberRE.MatchString(v) {
+			return "", errors.New("not a Google Cloud organization number")
+		}
+		return v, nil
+	case GCPParent:
+		if !gcpParentRE.MatchString(v) {
+			return "", errors.New("not organizations/<number> or folders/<number>")
+		}
+		return v, nil
+	case GCPFolder:
+		if !gcpNumberRE.MatchString(v) {
+			return "", errors.New("not a Google Cloud folder number")
+		}
+		return v, nil
+	case GCPServiceAccount:
+		if !gcpServiceAccountRE.MatchString(v) {
+			return "", errors.New("not a Google Cloud service account email")
+		}
+		return v, nil
+	case GCPBucket:
+		if !gcpBucketRE.MatchString(v) {
+			return "", errors.New("not a Cloud Storage bucket name")
 		}
 		return v, nil
 	}

@@ -61,7 +61,7 @@ func peopleLeftReport(t *testing.T) Input {
 	carolRepo := leaver(peopleRepo, account("carol-gh", "carol"), verdictFired, "collaborators")
 	carolRepo.Details = map[string]any{"membership": "collaborator"}
 	carolRepo.Attributes = []finding.Attribute{{Name: "write", Ref: finding.Ref{Observation: "collaborators", Excerpt: "role_name: write; admin: false; maintain: false; push: true; pull: true"}}}
-	in.Assets = append(in.Assets, AssetInput{Name: "production", ID: peopleRepo, Kind: "repo", Status: "collected", Collector: "github", InventoryRead: true,
+	in.Assets = append(in.Assets, AssetInput{Name: "production", ID: peopleRepo, Kind: "repo", Status: "collected", Collector: "github", Label: "GitHub", InventoryRead: true,
 		ReadWith: githubAccessOrg, NetworkPrincipal: org.NetworkPrincipal, Judged: []Judgment{carolRepo}})
 
 	ws := workspaceInventoryReport(t).Assets[0]

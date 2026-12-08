@@ -1,0 +1,483 @@
+scheck engagement report: GCP review
+For Dani. Read 2026-12-08 12:00 to 12:01 (UTC). scheck test.
+Trigger        routine
+Warning        cloud:gcp:example-prod: Google Cloud assessment credential: Google says it holds
+               permissions beyond what scheck needs (example-prod:
+               resourcemanager.projects.setIamPolicy, storage.objects.get). scheck sent only its
+               declared reads. Permissions beyond the 14 on scheck's list
+               (gcp-credential-permissions:2026-12-08) were not tested. In example-prod this
+               credential can read the data in buckets or secrets; scheck did not. Use a dedicated
+               credential holding only Security Reviewer and Browser on the root, and delete any key
+               made for this assessment when it ends.
+Method         rules only: a fixed checklist per asset type, no model, no hypotheses. Reading only:
+               nothing was probed, scanned, exploited or changed. Not a penetration test.
+Authorization  none recorded. This run only read, with access you already hold; scheck requires a
+               record for probes, scans and signing in as staff mailboxes.
+Handle with care: this report names people, accounts, internal hosts and services, and says where
+weaknesses are. Keep it as private as a list of passwords. It is written for you, not for your
+customers.
+
+Read: prod (checked only in part: identity and access; cloud configuration; data stores and backups;
+logging and incident readiness). See Coverage for what was not checked.
+
+SUMMARY
+Checked in part  Identity and access, Cloud configuration, Data stores and backups, Logging and
+                 incident readiness.
+Not requested    Not part of this run: secrets, CI/CD and supply chain, external surface, web
+                 application, hosts, email and domain. To include one, list it under roots in the
+                 engagement file.
+Outside scheck   Malware on any machine, application logic, processes, lookalike domains.
+
+Fix these first: a ranking of what was checked, not of all your risks
+  1  high      The cloud project belongs to no organization (prod)
+             base medium, raised: an Owner of the project is a personal Google account, so this
+             ranks one step higher
+  2  high      A storage bucket can be read by anyone (prod)
+  3  high      A cloud project, folder or organization gives access to anyone (prod)
+  4  high      A service account holds Editor (prod)
+             base medium, raised: a VM runs as this account with the cloud-platform scope, so this
+             ranks one step higher
+  5  high      A Cloud SQL database accepts connections from a wide range of the internet (prod)
+6 more open at medium or above; see Findings. Below: 1 low, 0 informational, 0 accepted.
+
+A short list is not a clean bill of health. scheck reports only what its rules could decide. No area
+is fully checked in this version; each area row under Coverage lists what this version does not
+judge. Checked in part: identity and access, cloud configuration, data stores and backups, logging
+and incident readiness. Not checked: secrets, CI/CD and supply chain, external surface, web
+application, hosts, email and domain. Anything not checked is unknown, not fine.
+
+COVERAGE
+Identity and access      checked in part
+  1 of 1 asset read.
+  Not judged in this version: sign-in through another identity provider (SSO), and that provider's
+  2-step verification; which kind of 2-step verification people use (security key, app or text
+  message); app passwords and other sign-ins that skip 2-step verification; service accounts allowed
+  to act as any Workspace user (domain-wide delegation); which third-party apps staff may connect to
+  Workspace (app access control); administrators' recovery email and phone; GitHub Apps installed on
+  the organization and what they can reach; GitHub's rules for personal access tokens; GitHub
+  members' SSH keys; access to repositories not declared `deploys_to: production` by a departed
+  person not listed among their collaborators; deploy keys, GitHub App authorizations and
+  self-hosted runners a departed person added; what a departed person did after leaving (audit log
+  not read).
+Cloud configuration      checked in part
+  1 of 1 asset read.
+  Organization, folder and network firewall policies, which can allow or deny traffic before or
+  after a VPC rule, are not read in this version (Network firewall rules open to the whole
+  internet).
+  Not judged in this version: organization-wide guardrails (organization policies). Also not judged
+  on the assets read: GCP disk snapshots and images anyone can read remains unassessed; virtual
+  machines' contents were not read unless the VM is also a host you listed; projects outside your
+  roots were not read.
+Data stores and backups  checked in part
+  1 of 1 asset read.
+  Not judged in this version: who can sign in to each database (pg_hba.conf, database users and
+  their passwords); databases on hosts that filter with firewalld or their own nftables rules
+  (scheck does not read those rules yet); databases published by Docker or Podman, whose port rules
+  bypass the host firewall; data stores not in scheck's database list (MinIO, Cassandra, Kafka,
+  RabbitMQ and others), and Elasticsearch or OpenSearch on ports other than 9200 and 9300 or not
+  shown as java; Google Drive sharing defaults, and files shared with anyone who has the link;
+  whether backups exist, where they are kept, and who can delete them.
+Logging and incident readiness checked in part
+  1 of 1 asset read.
+  Not judged in this version: alerts on administrator changes and suspicious sign-ins in Workspace;
+  GitHub audit log retention and streaming; whether host logs are kept anywhere off the host.
+Not requested            Not part of this run: secrets, CI/CD and supply chain, external surface,
+                         web application, hosts, email and domain. To include one, list it under
+                         roots in the engagement file.
+Outside scheck           Malware and stolen sessions: scheck reads the settings of the hosts you
+                         list; it does not look for malware, infostealers or signs of compromise on
+                         any of them, and laptops you did not list were not looked at.
+                         Application logic: authenticated testing of access control and business
+                         rules.
+                         Processes: whether offboarding, incident response, backup restore tests and
+                         vendor reviews are done as written.
+                         Lookalike and typo domains: registrations of names you do not own.
+
+FINDINGS: 12 open (5 high, 6 medium, 1 low), 0 informational, 0 accepted
+Ranked by severity in your context, among what scheck checked. Areas not checked may hold worse
+problems than anything here.
+To accept a risk instead of fixing it, see IF YOU DECIDE NOT TO FIX A FINDING after the findings.
+
+1  high  The cloud project belongs to no organization (prod) [gcp.project_without_organization]
+   Subject       gcp:example-prod (cloud_level gcp:example-prod)
+   Observed      g000001 (12:00, as service account scheck@example-sec.iam.gserviceaccount.com):
+                 gcp:example-prod has no parent: it belongs to no organization. Its Owners:
+                 user:alice@example.com, user:bob.dev@gmail.com.
+   Severity      high: base medium, +1 attribute personal owner (g000001: gcp:example-prod has no
+                 parent: it belongs to no organization. Its Owners: user:alice@example.com,
+                 user:bob.dev@gmail.com.)
+   Why here      An Owner of the project is a personal Google account, so this ranks one step
+                 higher.
+   Fix           Move the project into your company's Google Cloud organization (create one from
+                 your Workspace if you have none). Until then the people who own it, not the
+                 company, control it, and offboarding depends on their goodwill.
+
+2  high  A storage bucket can be read by anyone (prod) [gcp.bucket_public]
+   Subject       example-exports in example-prod (bucket gcp:example-prod/buckets/example-exports)
+   Observed      g00000b (12:00, as service account scheck@example-sec.iam.gserviceaccount.com): On
+                 example-exports: allUsers (anyone on the internet, without signing in) holds
+                 roles/storage.objectViewer (list object names and read objects). Public access
+                 prevention is inherited, and example-prod belongs to no organization, so nothing
+                 enforces it.
+   Observed      g000020 (12:00, as service account scheck@example-sec.iam.gserviceaccount.com): On
+                 example-exports: allUsers (anyone on the internet, without signing in) holds
+                 roles/storage.objectViewer (list object names and read objects). Public access
+                 prevention is inherited, and example-prod belongs to no organization, so nothing
+                 enforces it.
+   Severity      high
+   Why here      This is the standard rating: it is about how the records are set up, which nothing
+                 you declared changes.
+   Not checked   What the bucket holds was not read.
+   Fix           If the bucket is not meant to be public, remove `allUsers` and
+                 `allAuthenticatedUsers` from its permissions and turn on public access prevention.
+                 If it is meant to be public (a website, public downloads), declare it under
+                 `intent.exposed_on_purpose` with `resource: gcp:<project>/buckets/<bucket>`, an
+                 audience and a reason, and keep nothing else in it.
+
+3  high  A cloud project, folder or organization gives access to anyone (prod) [gcp.public_binding]
+   Subject       gcp:example-prod (cloud_level gcp:example-prod)
+   Observed      g000002 (12:00, as service account scheck@example-sec.iam.gserviceaccount.com): On
+                 gcp:example-prod: allUsers (anyone on the internet, without signing in) holds
+                 roles/run.invoker (Cloud Run Invoker: call every Cloud Run service): every Cloud
+                 Run service in gcp:example-prod, including ones added later, can be called by
+                 anyone. To make one service public, grant this on that service, not on the project.
+   Severity      high
+   Why here      This is the standard rating: it is about how the records are set up, which nothing
+                 you declared changes.
+   Fix           Remove `allUsers` and `allAuthenticatedUsers` from this project, folder or
+                 organization. To publish something, grant access on that one resource (a bucket, a
+                 service) instead. Accept this finding by name only if everything in it, now and
+                 later, is meant to be public.
+
+4  high  A service account holds Editor (prod) [gcp.sa_editor]
+   Subject       111-compute@developer.gserviceaccount.com on gcp:example-prod (cloud_member
+                 gcp:example-prod/members/serviceAccount:111-compute@developer.gserviceaccount.com)
+   Observed      g000002 (12:00, as service account scheck@example-sec.iam.gserviceaccount.com): The
+                 service account 111-compute@developer.gserviceaccount.com holds roles/editor on
+                 gcp:example-prod. This is the default compute service account.
+   Severity      high: base medium, +1 attribute runs workload (g00000i: web in example-prod
+                 (RUNNING) runs as 111-compute@developer.gserviceaccount.com with the cloud-platform
+                 scope)
+   Why here      A VM runs as this account with the cloud-platform scope, so this ranks one step
+                 higher.
+   Fix           Remove Editor from this account. Give the workloads that use it their own service
+                 account with only the roles they need. Google grants Editor to the default compute
+                 account automatically in older projects; new organizations turn that off.
+
+5  high  A Cloud SQL database accepts connections from a wide range of the internet (prod)
+   [gcp.sql_public_authorized_networks]
+   Subject       main in example-prod (sql_instance gcp:example-prod/sql/main)
+   Observed      g00000s (12:00, as service account scheck@example-sec.iam.gserviceaccount.com):
+                 main has a public IPv4 address and lets 0.0.0.0/0 connect directly; it requires
+                 encrypted connections (ENCRYPTED_ONLY).
+   Severity      high
+   Why here      This is the standard rating: it is about how the records are set up, which nothing
+                 you declared changes.
+   Not checked   Who can sign in to the database, and with which passwords, was not read.
+   Fix           Remove the wide authorized network. Connect through the Cloud SQL Auth Proxy or
+                 connectors, which check Google Cloud permissions before any database password, or
+                 give the instance a private address only.
+
+6  medium  A contractor has full administrator access (prod) [identity.external_admin]
+   Subject       bob.dev@gmail.com (account bob.dev@gmail.com)
+   You declared  engagement.yaml people: Operator declaration at people
+   Observed      g000002 (12:00, as service account scheck@example-sec.iam.gserviceaccount.com):
+                 bob.dev@gmail.com holds roles/owner on gcp:example-prod.
+   Concluded from request:g000002, declared:people
+   Severity      medium
+   Why here      This is the standard rating for the observed access or settings.
+   Fix           Confirm the administrative need and use a narrower role when possible.
+
+7  medium  An administrator is not among the declared expected administrators (prod)
+   [identity.unexpected_admin]
+   Subject       bob.dev@gmail.com (account bob.dev@gmail.com)
+   You declared  engagement.yaml access.admins: Operator declaration at access.admins
+   Observed      g000002 (12:00, as service account scheck@example-sec.iam.gserviceaccount.com):
+                 bob.dev@gmail.com holds roles/owner on gcp:example-prod. access.admins for
+                 gcp:example-prod does not list bob.
+   Concluded from request:g000002, declared:access.admins
+   Severity      medium
+   Why here      This is the standard rating for the observed access or settings.
+   Fix           Confirm whether the person needs full administrator access; remove it or correct
+                 the expected administrator declaration.
+
+8  medium  A firewall rule lets the whole internet reach an administration port (prod)
+   [gcp.firewall_admin_port_open]
+   Subject       default-allow-ssh in example-prod (firewall
+                 gcp:example-prod/firewalls/default-allow-ssh)
+   Observed      g00000f (12:00, as service account scheck@example-sec.iam.gserviceaccount.com):
+                 default-allow-ssh (network default, priority 1000) allows tcp:22 (SSH) from
+                 0.0.0.0/0 to every instance on the network. It lets the internet reach tcp:22 (SSH)
+                 on web in example-prod, each running with an external IPv4 address.
+   Observed      g00000i (12:00, as service account scheck@example-sec.iam.gserviceaccount.com):
+                 default-allow-ssh (network default, priority 1000) allows tcp:22 (SSH) from
+                 0.0.0.0/0 to every instance on the network. It lets the internet reach tcp:22 (SSH)
+                 on web in example-prod, each running with an external IPv4 address.
+   Severity      medium
+   Why here      This is the standard rating: it is about how the records are set up, which nothing
+                 you declared changes.
+   Not checked   Whether anything listens on the port, and its own sign-in, were not read; a deny in
+                 an organization, folder or network firewall policy (not read in this version) could
+                 still block it.
+   Fix           Allow SSH and RDP only from Identity-Aware Proxy (35.235.240.0/20) and connect with
+                 `gcloud compute ssh --tunnel-through-iap`, or only from your office or VPN
+                 addresses. Delete `default-allow-ssh` and `default-allow-rdp` if you do not use
+                 them.
+
+9  medium  A service account has a long-lived key (prod) [gcp.sa_key_user_managed]
+   Subject       deploy@example-prod.iam.gserviceaccount.com in example-prod (service_account
+                 gcp:example-prod/serviceAccounts/deploy@example-prod.iam.gserviceaccount.com)
+   Observed      g000004 (12:00, as service account scheck@example-sec.iam.gserviceaccount.com):
+                 deploy@example-prod.iam.gserviceaccount.com has 1 usable user-managed key: key
+                 abc123, created 2024-03-02, 1,011 days before the key read of 2026-12-08.
+   Severity      medium
+   Why here      This is the standard rating: it is about how the records are set up, which nothing
+                 you declared changes.
+   Fix           Delete keys nobody uses. For workloads on Google Cloud, use the attached service
+                 account. For GitHub Actions, use workload identity federation. Where a key is
+                 unavoidable, keep it in one secret store and rotate it at least every 90 days.
+                 Google Cloud can show when each key was last used.
+
+10  medium  Automated backups are off for a Cloud SQL database (prod) [gcp.sql_backups_disabled]
+   Subject       main in example-prod (sql_instance gcp:example-prod/sql/main)
+   Observed      g00000s (12:00, as service account scheck@example-sec.iam.gserviceaccount.com):
+                 main is a primary instance with automated backups off. Also: point-in-time recovery
+                 is off; deletion protection is off.
+   Severity      medium
+   Why here      This is the standard rating: it is about how the records are set up, which nothing
+                 you declared changes.
+   Not checked   Backups you make another way (exports, dumps) were not read; whether a backup
+                 restores was not tested.
+   Fix           Turn on automated backups and point-in-time recovery. Turn on deletion protection:
+                 deleting an instance also deletes its automated backups unless you choose to keep
+                 them. If you also export dumps, keep them in another project, so that one
+                 compromised Owner cannot delete both.
+
+11  medium  Audit logs are dropped before they are stored (prod) [gcp.audit_logs_excluded]
+   Subject       sinks/_default/exclusions/drop-reads in example-prod (log_route
+                 gcp:example-prod/sinks/_default/exclusions/drop-reads)
+   Observed      g00000k (12:00, as service account scheck@example-sec.iam.gserviceaccount.com): The
+                 exclusion drop-reads on the _Default sink of example-prod is enabled and matches
+                 Data Access audit logs (LOG_ID("cloudaudit.googleapis.com/data_access")).
+   Severity      medium
+   Why here      This is the standard rating: it is about how the records are set up, which nothing
+                 you declared changes.
+   Fix           Remove the exclusion, or narrow its filter so that it no longer matches audit logs,
+                 for example by adding `AND NOT LOG_ID("cloudaudit.googleapis.com/data_access")`. If
+                 it was added to cut cost, send those logs to a cheaper log bucket or to Cloud
+                 Storage with a sink instead of discarding them. If the `_Default` sink is disabled,
+                 enable it.
+
+12  low  Reads of your stored data are not logged (prod) [gcp.data_access_logs_off]
+   Subject       gcp:example-prod (cloud_level gcp:example-prod)
+   Observed      g00000b (12:00, as service account scheck@example-sec.iam.gserviceaccount.com):
+                 example-prod holds 2 buckets and 1 Cloud SQL instance, and Data Access audit logs
+                 (data read) are enabled for neither allServices nor storage.googleapis.com nor
+                 cloudsql.googleapis.com on gcp:example-prod.
+   Observed      g00000s (12:00, as service account scheck@example-sec.iam.gserviceaccount.com):
+                 example-prod holds 2 buckets and 1 Cloud SQL instance, and Data Access audit logs
+                 (data read) are enabled for neither allServices nor storage.googleapis.com nor
+                 cloudsql.googleapis.com on gcp:example-prod.
+   Observed      g000002 (12:00, as service account scheck@example-sec.iam.gserviceaccount.com):
+                 example-prod holds 2 buckets and 1 Cloud SQL instance, and Data Access audit logs
+                 (data read) are enabled for neither allServices nor storage.googleapis.com nor
+                 cloudsql.googleapis.com on gcp:example-prod.
+   Severity      low
+   Why here      This is the standard rating: it is about how the records are set up, which nothing
+                 you declared changes.
+   Fix           Turn on Data Access audit logs (data read) for Cloud Storage and Cloud SQL in the
+                 projects that hold customer data, so that after a leak you can tell what was read.
+                 It costs log volume; limit it to those services.
+
+IF YOU DECIDE NOT TO FIX A FINDING
+Only for a risk you decide not to fix, and decided by whoever owns it: write the engagement to a
+file (--write-engagement FILE), add yourself under people, paste the entry under
+intent.accepted_risks in that file and write the reason, then run `scheck run FILE` from then on.
+
+  # The cloud project belongs to no organization (prod)
+  # high: accept only with whoever owns the business, never to quiet the report
+    - id: gcp.project_without_organization
+      asset: prod
+      subject: gcp:example-prod    # required: this entry accepts this one only
+      reason: ""                   # why this is acceptable here; required
+      accepted_by: ""              # your handle under people
+      date: 2026-12-08             # the day this acceptance is written
+      expires: 2027-03-08          # after this date the finding counts again
+                                   # until someone re-reviews it
+
+  # A storage bucket can be read by anyone (prod)
+  # high: accept only with whoever owns the business, never to quiet the report
+    - id: gcp.bucket_public
+      asset: prod
+      subject: gcp:example-prod/buckets/example-exports # required: this entry accepts this one only
+      reason: ""                   # why this is acceptable here; required
+      accepted_by: ""              # your handle under people
+      date: 2026-12-08             # the day this acceptance is written
+      expires: 2027-03-08          # after this date the finding counts again
+                                   # until someone re-reviews it
+
+  # A cloud project, folder or organization gives access to anyone (prod)
+  # high: accept only with whoever owns the business, never to quiet the report
+    - id: gcp.public_binding
+      asset: prod
+      subject: gcp:example-prod    # required: this entry accepts this one only
+      reason: ""                   # why this is acceptable here; required
+      accepted_by: ""              # your handle under people
+      date: 2026-12-08             # the day this acceptance is written
+      expires: 2027-03-08          # after this date the finding counts again
+                                   # until someone re-reviews it
+
+  # A service account holds Editor (prod)
+  # high: accept only with whoever owns the business, never to quiet the report
+    - id: gcp.sa_editor
+      asset: prod
+      subject: gcp:example-prod/members/serviceAccount:111-compute@developer.gserviceaccount.com # required: this entry accepts this one only
+      reason: ""                   # why this is acceptable here; required
+      accepted_by: ""              # your handle under people
+      date: 2026-12-08             # the day this acceptance is written
+      expires: 2027-03-08          # after this date the finding counts again
+                                   # until someone re-reviews it
+
+  # A Cloud SQL database accepts connections from a wide range of the internet (prod)
+  # high: accept only with whoever owns the business, never to quiet the report
+    - id: gcp.sql_public_authorized_networks
+      asset: prod
+      subject: gcp:example-prod/sql/main # required: this entry accepts this one only
+      reason: ""                   # why this is acceptable here; required
+      accepted_by: ""              # your handle under people
+      date: 2026-12-08             # the day this acceptance is written
+      expires: 2027-03-08          # after this date the finding counts again
+                                   # until someone re-reviews it
+
+  # A contractor has full administrator access (prod)
+    - id: identity.external_admin
+      asset: prod
+      subject: bob.dev@gmail.com   # required: this entry accepts this one only
+      reason: ""                   # why this is acceptable here; required
+      accepted_by: ""              # your handle under people
+      date: 2026-12-08             # the day this acceptance is written
+      expires: 2027-06-06          # after this date the finding counts again
+                                   # until someone re-reviews it
+
+  # An administrator is not among the declared expected administrators (prod)
+    - id: identity.unexpected_admin
+      asset: prod
+      subject: bob.dev@gmail.com   # required: this entry accepts this one only
+      reason: ""                   # why this is acceptable here; required
+      accepted_by: ""              # your handle under people
+      date: 2026-12-08             # the day this acceptance is written
+      expires: 2027-06-06          # after this date the finding counts again
+                                   # until someone re-reviews it
+
+  # A firewall rule lets the whole internet reach an administration port (prod)
+    - id: gcp.firewall_admin_port_open
+      asset: prod
+      subject: gcp:example-prod/firewalls/default-allow-ssh # required: this entry accepts this one only
+      reason: ""                   # why this is acceptable here; required
+      accepted_by: ""              # your handle under people
+      date: 2026-12-08             # the day this acceptance is written
+      expires: 2027-06-06          # after this date the finding counts again
+                                   # until someone re-reviews it
+
+  # A service account has a long-lived key (prod)
+    - id: gcp.sa_key_user_managed
+      asset: prod
+      subject: gcp:example-prod/serviceAccounts/deploy@example-prod.iam.gserviceaccount.com # required: this entry accepts this one only
+      reason: ""                   # why this is acceptable here; required
+      accepted_by: ""              # your handle under people
+      date: 2026-12-08             # the day this acceptance is written
+      expires: 2027-06-06          # after this date the finding counts again
+                                   # until someone re-reviews it
+
+  # Automated backups are off for a Cloud SQL database (prod)
+    - id: gcp.sql_backups_disabled
+      asset: prod
+      subject: gcp:example-prod/sql/main # required: this entry accepts this one only
+      reason: ""                   # why this is acceptable here; required
+      accepted_by: ""              # your handle under people
+      date: 2026-12-08             # the day this acceptance is written
+      expires: 2027-06-06          # after this date the finding counts again
+                                   # until someone re-reviews it
+
+  # Audit logs are dropped before they are stored (prod)
+    - id: gcp.audit_logs_excluded
+      asset: prod
+      subject: gcp:example-prod/sinks/_default/exclusions/drop-reads # required: this entry accepts this one only
+      reason: ""                   # why this is acceptable here; required
+      accepted_by: ""              # your handle under people
+      date: 2026-12-08             # the day this acceptance is written
+      expires: 2027-06-06          # after this date the finding counts again
+                                   # until someone re-reviews it
+
+  # Reads of your stored data are not logged (prod)
+    - id: gcp.data_access_logs_off
+      asset: prod
+      subject: gcp:example-prod    # required: this entry accepts this one only
+      reason: ""                   # why this is acceptable here; required
+      accepted_by: ""              # your handle under people
+      date: 2026-12-08             # the day this acceptance is written
+      expires: 2027-06-06          # after this date the finding counts again
+                                   # until someone re-reviews it
+
+EXCLUDED, NARROWED AND NOT RUN
+  Redacted              built-in rules: 0 values.
+  Probes and scans      none ran; nothing beyond reading was attempted.
+
+WHAT LEFT THIS MACHINE
+  Third-party services:
+    cloudresourcemanager.googleapis.com: gcp:example-prod, using the credential in
+      GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 5 requests.
+    iam.googleapis.com: gcp:example-prod, using the credential in GOOGLE_APPLICATION_CREDENTIALS
+      (the variable's name; its value appears nowhere); 3 requests.
+    compute.googleapis.com: gcp:example-prod, using the credential in GOOGLE_APPLICATION_CREDENTIALS
+      (the variable's name; its value appears nowhere); 3 requests.
+    sqladmin.googleapis.com: gcp:example-prod, using the credential in
+      GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 1 request.
+    storage.googleapis.com: gcp:example-prod, using the credential in GOOGLE_APPLICATION_CREDENTIALS
+      (the variable's name; its value appears nowhere); 3 requests.
+    logging.googleapis.com: gcp:example-prod, using the credential in GOOGLE_APPLICATION_CREDENTIALS
+      (the variable's name; its value appears nowhere); 2 requests.
+    oauth2.googleapis.com: gcp:example-prod, using the credential in GOOGLE_APPLICATION_CREDENTIALS
+      (the variable's name; its value appears nowhere); 1 request.
+  Your own systems:
+    none
+  Names under your domains not shown to be yours:
+    none
+  AI models:
+    Nothing was sent to an AI model provider.
+  Nothing was sent to the makers of scheck: no telemetry, no update check.
+  What scheck read is stored nowhere; the report is on stdout.
+
+NOTES FOR THE READOUT
+  cloud:gcp:example-prod: Read as service account scheck@example-sec.iam.gserviceaccount.com. Google
+    returned the token's scopes as https://www.googleapis.com/auth/cloud-platform. A token with the
+    cloud-platform scope can do more than scheck sends; the credential note says which of the write
+    permissions scheck tested it holds.
+  cloud:gcp:example-prod: Project bound; Check reads its IAM policy, service accounts and keys,
+    firewall rules, instances, forwarding rules, Cloud SQL instances, storage buckets and their
+    policies, and log sinks and exclusions.
+  cloud:gcp:example-prod: Google Cloud assessment credential: Google says it holds permissions
+    beyond what scheck needs (example-prod: resourcemanager.projects.setIamPolicy,
+    storage.objects.get). scheck sent only its declared reads. Permissions beyond the 14 on scheck's
+    list (gcp-credential-permissions:2026-12-08) were not tested. In example-prod this credential
+    can read the data in buckets or secrets; scheck did not. Use a dedicated credential holding only
+    Security Reviewer and Browser on the root, and delete any key made for this assessment when it
+    ends.
+  cloud:gcp:example-prod: roles/editor on gcp:example-prod is still granted to a deleted account
+    (user:old@example.com?uid=123); remove the binding. If the account is restored within 30 days,
+    it gets the role back.
+  cloud:gcp:example-prod: Google's own service agents set aside (1 agent,
+    gcp-service-agents:2026-12-08): 111@cloudservices.gserviceaccount.com.
+  cloud:gcp:example-prod: allow-postgres in example-prod opens tcp:5432 (PostgreSQL) to the
+    internet, but no instance is behind it now; delete it, or narrow it before one is.
+  cloud:gcp:example-prod: 1 bucket has neither versioning nor a retention policy; none of them was
+    declared as holding backups, so none was judged.
+  data.backups[0]: `data.backups[0]` names bucket example-backups in example-prod, which also holds
+    a Cloud SQL instance. Your backups are in the same project as the database they back up; one
+    compromised Owner can delete both.
+
+FOR AUTOMATION
+Exit 1: 11 open findings at or above their asset's threshold (every asset: medium). Exit 0 would not
+have meant a clean result either.
+--no-persist: no run directory or audit log was written; the command trace is in the JSON report
+(--format json).

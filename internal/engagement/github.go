@@ -249,7 +249,7 @@ func inventoryCount[T any](name string, pop githubc.Population[T]) string {
 
 func (r *run) githubReportInput(ra ReconAsset, judged []githubc.Judgment, ai *ereport.AssetInput) {
 	ev := ra.GitHub
-	ai.Collector = "github"
+	ai.Collector, ai.Label = "github", "GitHub"
 	ai.Judged = append(ai.Judged, judged...)
 	if r.checked != nil {
 		for _, ca := range r.checked.Assets {

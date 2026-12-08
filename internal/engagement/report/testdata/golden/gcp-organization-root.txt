@@ -1,0 +1,242 @@
+scheck engagement report: GCP review
+For Dani. Read 2026-12-08 12:00 to 12:01 (UTC). scheck test.
+Trigger        routine
+Credential     cloud:gcp:organizations/123456789012: Google Cloud assessment credential: whether it
+               can change anything was not determined (example-team: the check was not answered
+               (insufficient_permission:resourcemanager.projects.get)). scheck sent only its
+               declared reads. Use a dedicated credential holding only Security Reviewer and Browser
+               on the root, and delete any key made for this assessment when it ends.
+Method         rules only: a fixed checklist per asset type, no model, no hypotheses. Reading only:
+               nothing was probed, scanned, exploited or changed. Not a penetration test.
+Authorization  none recorded. This run only read, with access you already hold; scheck requires a
+               record for probes, scans and signing in as staff mailboxes.
+Handle with care: this report names people, accounts, internal hosts and services, and says where
+weaknesses are. Keep it as private as a list of passwords. It is written for you, not for your
+customers.
+
+INCOMPLETE: gone: the organization's whole hierarchy, read with
+  cloud:gcp:organizations/123456789012, does not hold this project. Nothing was read from it.
+Findings are also open on org, prod; see Findings below.
+
+SUMMARY
+Checked in part  Identity and access, Cloud configuration.
+Not checked      Data stores and backups, Logging and incident readiness: see Coverage.
+Not requested    Not part of this run: secrets, CI/CD and supply chain, external surface, web
+                 application, hosts, email and domain. To include one, list it under roots in the
+                 engagement file.
+Outside scheck   Malware on any machine, application logic, processes, lookalike domains.
+
+Fix these first: a ranking of what was checked, not of all your risks
+  1  high      A cloud project, folder or organization gives access to anyone (org)
+  2  medium    A personal Google account has access to a company cloud project (org)
+  3  medium    A service account holds Editor (prod)
+Nothing else open ranks at medium or above among what was checked. Below: 0 low, 0 informational, 0
+accepted.
+
+A short list is not a clean bill of health. scheck reports only what its rules could decide. No area
+is fully checked in this version; each area row under Coverage lists what this version does not
+judge. Checked in part: identity and access, cloud configuration. Not checked: data stores and
+backups, logging and incident readiness, secrets, CI/CD and supply chain, external surface, web
+application, hosts, email and domain. Anything not checked is unknown, not fine.
+
+COVERAGE
+Identity and access      checked in part
+  1 of 1 asset read.
+  The role is held by a group, and the group's members are not read in this version (GCP
+  administrator roles held by people (Owner and Editor)); access.admins names nobody for this cloud
+  root or project, so an expected administrator cannot be told from an unexpected one (GCP
+  administrator roles held by people (Owner and Editor)); no people entry names this account, or
+  gives the details this check needs (GCP administrator roles held by people (Owner and Editor));
+  the access scheck was given cannot read this; it needs resourcemanager.folders.getIamPolicy,
+  read-only where the provider offers it (GCP administrator roles held by people (Owner and Editor);
+  GCP personal Google accounts and projects outside an organization).
+  Not judged in this version: sign-in through another identity provider (SSO), and that provider's
+  2-step verification; which kind of 2-step verification people use (security key, app or text
+  message); app passwords and other sign-ins that skip 2-step verification; service accounts allowed
+  to act as any Workspace user (domain-wide delegation); which third-party apps staff may connect to
+  Workspace (app access control); administrators' recovery email and phone; GitHub Apps installed on
+  the organization and what they can reach; GitHub's rules for personal access tokens; GitHub
+  members' SSH keys; access to repositories not declared `deploys_to: production` by a departed
+  person not listed among their collaborators; deploy keys, GitHub App authorizations and
+  self-hosted runners a departed person added; what a departed person did after leaving (audit log
+  not read).
+Cloud configuration      checked in part
+  2 of 3 assets read.
+  The access scheck was given cannot read this; it needs resourcemanager.folders.getIamPolicy,
+  read-only where the provider offers it (Storage buckets, and access granted to anyone on the
+  project, folder or organization; Administrator roles held by service accounts, including the
+  default ones); organization, folder and network firewall policies, which can allow or deny traffic
+  before or after a VPC rule, are not read in this version (Network firewall rules open to the whole
+  internet); the organization's whole hierarchy, as read, does not hold this project.
+  Google listed no Cloud SQL instance in 3 projects.
+  Not judged in this version: organization-wide guardrails (organization policies). Also not judged
+  on the assets read: GCP disk snapshots and images anyone can read remains unassessed; virtual
+  machines' contents were not read unless the VM is also a host you listed; projects outside your
+  roots were not read.
+Data stores and backups  not checked
+  2 of 3 assets read.
+  The organization's whole hierarchy, as read, does not hold this project.
+  Google listed no Cloud SQL instance in 3 projects.
+  Not judged in this version: who can sign in to each database (pg_hba.conf, database users and
+  their passwords); databases on hosts that filter with firewalld or their own nftables rules
+  (scheck does not read those rules yet); databases published by Docker or Podman, whose port rules
+  bypass the host firewall; data stores not in scheck's database list (MinIO, Cassandra, Kafka,
+  RabbitMQ and others), and Elasticsearch or OpenSearch on ports other than 9200 and 9300 or not
+  shown as java; Google Drive sharing defaults, and files shared with anyone who has the link;
+  whether backups exist, where they are kept, and who can delete them.
+Logging and incident readiness not checked
+  2 of 3 assets read.
+  The access scheck was given cannot read this; it needs resourcemanager.folders.getIamPolicy,
+  read-only where the provider offers it (Cloud audit log configuration); the Google Cloud evidence
+  it needs was missing or not recognized (Cloud audit log configuration); the organization's whole
+  hierarchy, as read, does not hold this project.
+  Not judged in this version: alerts on administrator changes and suspicious sign-ins in Workspace;
+  GitHub audit log retention and streaming; whether host logs are kept anywhere off the host.
+Not requested            Not part of this run: secrets, CI/CD and supply chain, external surface,
+                         web application, hosts, email and domain. To include one, list it under
+                         roots in the engagement file.
+Outside scheck           Malware and stolen sessions: scheck reads the settings of the hosts you
+                         list; it does not look for malware, infostealers or signs of compromise on
+                         any of them, and laptops you did not list were not looked at.
+                         Application logic: authenticated testing of access control and business
+                         rules.
+                         Processes: whether offboarding, incident response, backup restore tests and
+                         vendor reviews are done as written.
+                         Lookalike and typo domains: registrations of names you do not own.
+
+FINDINGS: 3 open (1 high, 2 medium), 0 informational, 0 accepted
+Ranked by severity in your context, among what scheck checked. Areas not checked may hold worse
+problems than anything here.
+To accept a risk instead of fixing it, see IF YOU DECIDE NOT TO FIX A FINDING after the findings.
+
+1  high  A cloud project, folder or organization gives access to anyone (org) [gcp.public_binding]
+   Subject       gcp:organizations/123456789012 (cloud_level gcp:organizations/123456789012)
+   Observed      g000010 (12:00, as a user credential (application default credentials)): On
+                 gcp:organizations/123456789012: allAuthenticatedUsers (anyone with any Google
+                 account, not only your users) holds roles/viewer (Viewer: see every resource and
+                 read most configuration).
+   Severity      high
+   Why here      This is the standard rating: it is about how the records are set up, which nothing
+                 you declared changes.
+   Fix           Remove `allUsers` and `allAuthenticatedUsers` from this project, folder or
+                 organization. To publish something, grant access on that one resource (a bucket, a
+                 service) instead. Accept this finding by name only if everything in it, now and
+                 later, is meant to be public.
+
+2  medium  A personal Google account has access to a company cloud project (org)
+   [gcp.personal_account_member]
+   Subject       intern@gmail.com (account intern@gmail.com)
+   Observed      g000014 (12:00, as a user credential (application default credentials)):
+                 intern@gmail.com is a personal Google account and holds roles/viewer on
+                 gcp:example-team.
+   Severity      medium
+   Why here      This is the standard rating: it is about how the records are set up, which nothing
+                 you declared changes.
+   Fix           Move this person to their company account and remove the personal one. The company
+                 cannot enforce 2-step verification on a personal account, cannot suspend it when
+                 the person leaves, and cannot recover it.
+
+3  medium  A service account holds Editor (prod) [gcp.sa_editor]
+   Subject       app@example-prod.iam.gserviceaccount.com on gcp:example-prod (cloud_member
+                 gcp:example-prod/members/serviceAccount:app@example-prod.iam.gserviceaccount.com)
+   Observed      g000012 (12:00, as a user credential (application default credentials)): The
+                 service account app@example-prod.iam.gserviceaccount.com holds roles/editor on
+                 gcp:example-prod.
+   Severity      medium
+   Why here      This is the standard rating: it is about how the records are set up, which nothing
+                 you declared changes.
+   Not checked   Not every instance list of the root was read whole, so whether a VM runs as this
+                 account with the cloud-platform scope was not settled, and the raise for a running
+                 workload was not applied.
+   Fix           Remove Editor from this account. Give the workloads that use it their own service
+                 account with only the roles they need. Google grants Editor to the default compute
+                 account automatically in older projects; new organizations turn that off.
+
+IF YOU DECIDE NOT TO FIX A FINDING
+Only for a risk you decide not to fix, and decided by whoever owns it: write the engagement to a
+file (--write-engagement FILE), add yourself under people, paste the entry under
+intent.accepted_risks in that file and write the reason, then run `scheck run FILE` from then on.
+
+  # A cloud project, folder or organization gives access to anyone (org)
+  # high: accept only with whoever owns the business, never to quiet the report
+    - id: gcp.public_binding
+      asset: org
+      subject: gcp:organizations/123456789012 # required: this entry accepts this one only
+      reason: ""                   # why this is acceptable here; required
+      accepted_by: ""              # your handle under people
+      date: 2026-12-08             # the day this acceptance is written
+      expires: 2027-03-08          # after this date the finding counts again
+                                   # until someone re-reviews it
+
+  # A personal Google account has access to a company cloud project (org)
+    - id: gcp.personal_account_member
+      asset: org
+      subject: intern@gmail.com    # required: this entry accepts this one only
+      reason: ""                   # why this is acceptable here; required
+      accepted_by: ""              # your handle under people
+      date: 2026-12-08             # the day this acceptance is written
+      expires: 2027-06-06          # after this date the finding counts again
+                                   # until someone re-reviews it
+
+  # A service account holds Editor (prod)
+    - id: gcp.sa_editor
+      asset: prod
+      subject: gcp:example-prod/members/serviceAccount:app@example-prod.iam.gserviceaccount.com # required: this entry accepts this one only
+      reason: ""                   # why this is acceptable here; required
+      accepted_by: ""              # your handle under people
+      date: 2026-12-08             # the day this acceptance is written
+      expires: 2027-06-06          # after this date the finding counts again
+                                   # until someone re-reviews it
+
+EXCLUDED, NARROWED AND NOT RUN
+  Redacted              built-in rules: 0 values.
+  Probes and scans      none ran; nothing beyond reading was attempted.
+
+WHAT LEFT THIS MACHINE
+  Third-party services:
+    cloudresourcemanager.googleapis.com: gcp:organizations/123456789012, using the credential in
+      GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 5 requests.
+    iam.googleapis.com: gcp:organizations/123456789012, using the credential in
+      GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 3 requests.
+    compute.googleapis.com: gcp:organizations/123456789012, using the credential in
+      GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 3 requests.
+    sqladmin.googleapis.com: gcp:organizations/123456789012, using the credential in
+      GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 1 request.
+    storage.googleapis.com: gcp:organizations/123456789012, using the credential in
+      GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 3 requests.
+    logging.googleapis.com: gcp:organizations/123456789012, using the credential in
+      GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 2 requests.
+    oauth2.googleapis.com: gcp:organizations/123456789012, using the credential in
+      GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 1 request.
+  Your own systems:
+    none
+  Names under your domains not shown to be yours:
+    none
+  AI models:
+    Nothing was sent to an AI model provider.
+  Nothing was sent to the makers of scheck: no telemetry, no update check.
+  What scheck read is stored nowhere; the report is on stdout.
+
+NOTES FOR THE READOUT
+  cloud:gcp:organizations/123456789012: Read as a user credential (application default credentials).
+    Google did not return the token's scopes. A token with the cloud-platform scope can do more than
+    scheck sends; the credential note says which of the write permissions scheck tested it holds.
+  cloud:gcp:organizations/123456789012: Organization hierarchy read: projects 3; folders 1; excluded
+    by your exclude entries 1. Check reads the IAM policies of the organization, its folders and
+    each project, and each project's service accounts and keys, firewall rules, instances,
+    forwarding rules, Cloud SQL instances, storage buckets and their policies, and log sinks and
+    exclusions.
+  cloud:gcp:organizations/123456789012: Google Cloud assessment credential: whether it can change
+    anything was not determined (example-team: the check was not answered
+    (insufficient_permission:resourcemanager.projects.get)). scheck sent only its declared reads.
+    Use a dedicated credential holding only Security Reviewer and Browser on the root, and delete
+    any key made for this assessment when it ends.
+  cloud:gcp:organizations/123456789012: These groups hold Owner or Editor; their members are not
+    read in this version: cloud-admins@example.com (roles/owner on gcp:organizations/123456789012).
+
+FOR AUTOMATION
+Exit 2: incomplete: gone is not in its organization. Exit 2 takes precedence over exit 1, so a
+pipeline that gates on exit 1 will not see the 3 open findings. Exit 0 is not a clean result either:
+it means only that no rule that could decide found an open problem at or above threshold.
+--no-persist: no run directory or audit log was written; the command trace is in the JSON report
+(--format json).

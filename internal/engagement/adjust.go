@@ -15,7 +15,11 @@ import (
 func (r *run) declarations() severity.Declarations {
 	d := severity.Declarations{Production: map[string]severity.Production{}}
 	for i, e := range r.res.Intent.ExposedOnPurpose {
-		if ref, err := parseURL(e.URL); err == nil {
+		if c, err := parseCloudResource(e.Resource, "buckets"); e.Resource != "" && err == nil { // validated
+			d.Exposed = append(d.Exposed, severity.Exposed{Resource: c.String(), Reason: e.Reason, Key: fmt.Sprintf("intent.exposed_on_purpose[%d]", i)})
+			continue
+		}
+		if ref, err := parseURL(e.URL); e.URL != "" && err == nil {
 			d.Exposed = append(d.Exposed, severity.Exposed{URL: strings.TrimPrefix(ref.ID, "url:"), Reason: e.Reason,
 				Key: fmt.Sprintf("intent.exposed_on_purpose[%d]", i)})
 		}
@@ -31,6 +35,17 @@ func (r *run) declarations() severity.Declarations {
 		}
 		d.MattersMost = append(d.MattersMost, severity.Matter{Asset: id, Name: name, What: m.What,
 			Key: fmt.Sprintf("data.matters_most[%d]", i)})
+		if strings.HasPrefix(id, "cloud:gcp:organizations/") {
+			// An organization root moves the findings on every project read
+			// under it: a project declared as an asset owns its own
+			// (docs/spec/gcp-collector.md, "Rules").
+			for _, a := range r.res.Assets {
+				if a.Kind == KindCloud && a.Root == id && a.ID != id {
+					d.MattersMost = append(d.MattersMost, severity.Matter{Asset: a.ID, Name: name, What: m.What,
+						Key: fmt.Sprintf("data.matters_most[%d]", i)})
+				}
+			}
+		}
 	}
 	d.Internet = map[string]string{}
 	for _, a := range r.res.Assets {

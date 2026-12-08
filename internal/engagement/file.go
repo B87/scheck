@@ -93,6 +93,11 @@ type Person struct {
 	Org       string   `yaml:"org,omitempty" json:"org,omitempty"`
 	Workspace []string `yaml:"workspace,omitempty" json:"workspace,omitempty"`
 	GitHub    []string `yaml:"github,omitempty" json:"github,omitempty"`
+	// Google are Google account addresses that are not Workspace addresses
+	// (a personal account used in Google Cloud), matched with Workspace's
+	// against a cloud policy's user: members (docs/spec/engagement.md,
+	// "Cloud resources").
+	Google []string `yaml:"google,omitempty" json:"google,omitempty"`
 	// UsedBy names who signs in to a shared account, so a departure among
 	// them says to rotate its password.
 	UsedBy []string `yaml:"used_by,omitempty" json:"used_by,omitempty"`
@@ -161,9 +166,14 @@ type DataItem struct {
 
 // Backup is a declaration, not a reference: Account may name an account
 // outside scope (docs/spec/engagement.md, "Identity, references and validation").
+// Resource names the bucket or Cloud SQL instance that holds the backups,
+// gcp:<project-id>/buckets/<name> or gcp:<project-id>/sql/<name>; it may
+// name a project outside scope, as Account may (docs/spec/engagement.md,
+// "Cloud resources").
 type Backup struct {
-	Where   string `yaml:"where,omitempty" json:"where,omitempty"`
-	Account string `yaml:"account,omitempty" json:"account,omitempty"`
+	Where    string `yaml:"where,omitempty" json:"where,omitempty"`
+	Account  string `yaml:"account,omitempty" json:"account,omitempty"`
+	Resource string `yaml:"resource,omitempty" json:"resource,omitempty"`
 }
 
 // Intent is what is exposed on purpose, what must not be reachable, and the
@@ -176,7 +186,10 @@ type Intent struct {
 
 // Exposure is one entry point and its declared audience.
 type Exposure struct {
-	URL      string `yaml:"url,omitempty" json:"url,omitempty"`
+	URL string `yaml:"url,omitempty" json:"url,omitempty"`
+	// Resource is a cloud resource locator, gcp:<project>/buckets/<name>,
+	// in place of url (docs/spec/engagement.md, "Cloud resources").
+	Resource string `yaml:"resource,omitempty" json:"resource,omitempty"`
 	Audience string `yaml:"audience,omitempty" json:"audience,omitempty"`
 	Reason   string `yaml:"reason,omitempty" json:"reason,omitempty"`
 }
@@ -269,6 +282,11 @@ type Asset struct {
 	// a declaration (docs/spec/github-collector.md, "Context and subjects").
 	Public   *bool  `yaml:"public,omitempty" json:"public,omitempty"`
 	Checkout string `yaml:"checkout,omitempty" json:"checkout,omitempty"`
+	// QuotaProject is the project a cloud root's reads are charged to: a
+	// project under that root and not excluded, a scope decision recorded
+	// in the audit log, never a credential (docs/spec/gcp-collector.md,
+	// "Credentials").
+	QuotaProject string `yaml:"quota_project,omitempty" json:"quota_project,omitempty"`
 }
 
 // HostContext is the host collector's structured context, these four fields

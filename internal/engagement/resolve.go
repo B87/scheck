@@ -67,6 +67,9 @@ type ResolvedAsset struct {
 	CI         string      `json:"ci,omitempty" yaml:"ci,omitempty"`
 	Public     *bool       `json:"public,omitempty" yaml:"public,omitempty"`
 	Checkout   string      `yaml:"checkout,omitempty" json:"checkout,omitempty"`
+	// QuotaProject is a cloud root's quota_project, the one project its
+	// reads may be charged to (docs/spec/gcp-collector.md, "Credentials").
+	QuotaProject string `yaml:"quota_project,omitempty" json:"quota_project,omitempty"`
 
 	// ownThrottle is the throttle the assets entry itself sets, nil when it
 	// sets none: a SaaS asset takes only that, never the defaults
@@ -306,20 +309,21 @@ func (v *validator) asset(name string, r, root Ref, a Asset, d EffectiveDefaults
 		r.User = root.User
 	}
 	out := ResolvedAsset{
-		Name:        name,
-		Ref:         r,
-		Root:        root.ID,
-		Probe:       or(a.Probe, d.Probe),
-		ProbeSet:    a.Probe,
-		Framework:   cmpOrSlice(a.Framework, d.Framework),
-		Scan:        or(a.Scan, d.Scan),
-		Throttle:    throttleOr(a.Throttle, d.Throttle),
-		FirstParty:  a.FirstParty,
-		DeploysTo:   a.DeploysTo,
-		CI:          a.CI,
-		Public:      a.Public,
-		ownThrottle: a.Throttle,
-		Checkout:    a.Checkout,
+		Name:         name,
+		Ref:          r,
+		Root:         root.ID,
+		Probe:        or(a.Probe, d.Probe),
+		ProbeSet:     a.Probe,
+		Framework:    cmpOrSlice(a.Framework, d.Framework),
+		Scan:         or(a.Scan, d.Scan),
+		Throttle:     throttleOr(a.Throttle, d.Throttle),
+		FirstParty:   a.FirstParty,
+		DeploysTo:    a.DeploysTo,
+		CI:           a.CI,
+		Public:       a.Public,
+		ownThrottle:  a.Throttle,
+		Checkout:     a.Checkout,
+		QuotaProject: a.QuotaProject,
 	}
 	if r.Kind == KindHost {
 		out.Jump = a.Jump
