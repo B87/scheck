@@ -1,6 +1,10 @@
 # Refactor collectors into integrations, starting with GCP
 
-Status: proposed implementation plan; no refactoring implemented by this document.
+Status: Slice 0 done (2026-12-08): the starting commit, the compatibility checklist and
+the contract sketch, fitted on paper to the four network collectors, Supabase and AWS, are
+recorded in [spec/integrations.md](spec/integrations.md) (design, not contract) and in
+[ROADMAP.md](ROADMAP.md), "G9 — collectors become integrations". Slices 1 to 6 are
+proposed; nothing is refactored yet.
 Written: 2026-12-08.
 
 ## Objective
@@ -82,11 +86,11 @@ Governing documents: [VISION.md](VISION.md), [ROADMAP.md](ROADMAP.md),
 
 ## Slice 0 — Establish the baseline
 
-Start from a stable commit of the current G1 work. At planning time the working
-tree contains active Compute and Cloud SQL changes; do not combine those feature
+Start from a stable commit of the current G1 work. The starting commit is `48736e7`
+(`release/v0.0.3`, PR #36), which includes G1 steps 1 to 5; do not combine feature
 changes with package moves.
 
-1. Identify the starting commit and the G1 steps it includes.
+1. Identify the starting commit and the G1 steps it includes (done: above).
 2. Record existing deterministic fixture outputs: requests, stage documents,
    judgments, reports and exits.
 3. Identify tests covering project roots, organization roots, excluded projects,
@@ -107,6 +111,35 @@ changes with package moves.
 
 **Done when:** the starting commit, the compatibility checklist and the contract
 sketch, fitted on paper to all four collectors, Supabase and AWS, are explicit.
+Done in this pull request: [spec/integrations.md](spec/integrations.md).
+
+## Characterization tests — before any file moves
+
+Step 2 of Slice 0 found that the existing tests pin the GCP project root's request trace
+but little else of what a move could change. This step adds tests on the old paths, as
+their own commit or pull request, reusing the GCP engine harness (`gcpRun` and
+`fakeGoogle` in `internal/engagement/collect_gcp_test.go`), with no behaviour change. It
+lands before Slice 1, so that the move is checked by the tests and not by reading.
+Run each new test with `-race -count=20` before pinning an order: whether GCP reads are
+issued sequentially was not verified.
+
+| Id | Test |
+|---|---|
+| CT1 | The organization root's full ordered trace (only the count, 39, is pinned today) |
+| CT2 | The ordered `(op, asset, stage, decision)` tuples of `audit.jsonl`, for a project root and an organization root |
+| CT3 | The shape of `recon.json`, `plan.json`, `check.json` and `findings.json` for GCP, volatile fields normalised (a golden or a recursive key and type comparison) |
+| CT4 | Incomplete inventory through the engine: the request budget cut, a failed list page, and the folder-depth cap (which has no test at any level) |
+| CT5 | A failed token exchange (the fake already returns `invalid_grant`, no test uses it) and a 401 after a successful bind, with the trace, status, reason, exit and the audit line |
+| CT6 | Resume of a GCP run: the second session sends the same ordered trace, calls the token endpoint again, and rewrites `recon.json` (needs a resume entry point in the harness) |
+| CT7 | A declared project outside the organization: nothing is sent for it |
+| CT8 | The credential check's position on an organization root, and the cap of 100 projects through the engine |
+| CT9 | The quota project header on every request of an organization root |
+| CT10 | One report built from the engine's own run for each root kind (the `gcp-*` goldens use hand-made evidence) |
+| CT11 | Optional: an exit code through `cmd/scheck` and one `scheck diff` pair over GCP reports |
+| CT12 | The web collector's Recon sequence through the engine: `Collect`, then a provider fingerprint suspends an operator's confirmation, then enrichment's read of a confirmed path on that name is refused (`address_moved`) while the front-page allowance still holds. The scope narrowing and the suspension list are unit-tested today; their order in Recon is not. It lands before Slice 2 fixes the `Narrower` of the contract |
+
+Workspace, GitHub and web have engine-level drivers in the gate package; the same audit
+of trace order and stage documents runs before each of them moves (Slice 5).
 
 ## Slice 1 — Move GCP into `internal/integrations/gcp`
 
@@ -143,6 +176,11 @@ engagement engine.
 2. Replace GCP branches in stage dispatch and `judge.go` with registry dispatch.
 3. Preserve the Workspace → GCP → GitHub Check order through explicit scheduling
    information; credential lifetime must not become an accidental ordering change.
+   The schedule is declared in `internal/integrations/builtin`, validated against the
+   registry and injected; the engine runs it without provider ids
+   (`docs/spec/integrations.md`, D3). Roots reach Plan, Check and Analyze as an ordered
+   slice, and the registry checks that snapshots are data only and that a stage's
+   reader is closed when the stage ends ("The offline stages").
    Before fixing the contract, check it against Workspace's lifecycle as well
    (Slice 0's sketch): an interface shaped by one collector is the risk this slice
    carries.
@@ -170,7 +208,12 @@ Separate in-memory module state from persisted stage documents.
    malformed payloads must not become empty evidence.
 5. Give each integration's snapshot its own format version, written beside it.
    Resume and `ReadReport` refuse a version they do not know, by name, rather than
-   decoding it as best they can.
+   decoding it as best they can. **Open:** no reader of these snapshots exists today.
+   Resume restores only `scope.json`, the other stage documents are rebuilt each session,
+   and `ReadReport` reads the report, so the refusal has no call site, and a version
+   written beside each snapshot changes the stage documents. Either stage it as a named
+   format step, or write the version only when a reader lands
+   ([spec/integrations.md](spec/integrations.md), "Risks to slices 1 to 4").
 6. Keep concrete types within the integration. Any type erasure belongs at the
    registry or serialization boundary, not throughout the implementation.
 7. Keep evidence format, collection semantics and assessment rules conceptually
@@ -206,8 +249,25 @@ integration that wrote it changes or is removed. Today some of that text lives i
 central tables (the reason table in `internal/engagement/report/text.go`); moving a
 row into an integration moves it into the report as data.
 
+Staging, because this is a format change (Slice 0, recorded in
+[spec/integrations.md](spec/integrations.md), "Risks to slices 1 to 4"):
+
+- **4a, a named format change.** An optional `text` on each reason detail in
+  `report.json` and a MINOR bump of the report's `schema_version`. `Build` fills `text` for
+  every reason from the central table; the text report and `scheck diff` prefer `text` and
+  fall back to the table. The text goldens stay byte-identical; the JSON goldens change by
+  that one field and the diff is read as the review item. Open: whether to keep the
+  fallback for reports of the earlier MINOR (0.0.2 is unpublished, so dropping it is
+  allowed, but `scheck diff` across that boundary would print raw codes).
+- **4b.** The GCP-only reason rows, the plan-reason membership and the GCP shortfall
+  sentence move into the integration's report inputs. All goldens stay byte-identical to
+  4a's.
+
 **Done when:** adding a GCP rule or coverage group requires no GCP-specific renderer
 change, and report goldens remain unchanged.
+
+Added by Slice 0: "report goldens remain unchanged" holds for 4b and for the text
+goldens; the JSON goldens change once, by 4a's named field.
 
 ## Slice 5 — Prove the contract with the remaining collectors
 
@@ -276,11 +336,20 @@ organization with projects, and settings whose risks sit in data access (Row Lev
 Security, the API keys' reach, network restrictions, backups). The roadmap entry
 that adds it fixes its checks with the `security-consultant`, as for any collector.
 
+One consequence of Slice 0's design is still open for the maintainer. If the provider
+locators, the schema and the interview stay in the engine for the first milestone
+(open decision D1, recommended in [spec/integrations.md](spec/integrations.md)), the
+Supabase pull request also touches the engine's one locator table, reviewed as a scope
+change, so the measure above reads "outside its integration, the gate, the specs and that
+table". Whether to accept that, or to move locators into the contract first, is not
+decided.
+
 AWS follows on the same contract. It asks what Supabase does not: a signed-request
 gate binding (SigV4, STS role assumption), accounts under an organization and
 per-region reads. That makes it the provider for Slice 6's question about moving
-provider code out of the gate. `docs/ROADMAP.md` names AWS as the next collector
-after GCP; Slice 0's roadmap entry records the new order.
+provider code out of the gate. `docs/ROADMAP.md` named AWS as the next collector
+after GCP; its entry "G9 — collectors become integrations" records the new order:
+refactor milestone 1, then Supabase, then AWS.
 
 ## Verification and review
 
