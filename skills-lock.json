@@ -1,11 +1,12 @@
 {
-  "version": 1,
   "skills": {
     "software-design-philosophy": {
-      "source": "b87/software-design-skill",
-      "sourceType": "github",
+      "commit": "016f2eb4bfd9c108e3835a19c074c6ed49176b35",
+      "computedHash": "06fe97d0ba8c47864b33cad27bd93a8131a8fa722b8f762b8c57ac88d687c032",
       "skillPath": "software-design-philosophy/SKILL.md",
-      "computedHash": "961690b551c7e518d3f861767896b4768e2cc4df9dd38584282b0c572b82fade"
+      "source": "b87/software-design-skill",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
