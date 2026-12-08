@@ -683,6 +683,42 @@ that SSH accepts moved left in step 3b (`accounts.empty_password_remote`); the H
 keeps `hosts.ssh_match` for the two things that rule does not read. Release markers for the other items live in
 `ROADMAP.md`, not here.
 
+**Cloud configuration, data stores and logging from 0.0.3 G1** (designed 2026-12-08, not
+built; an item moves left at the step whose rule lands, steps 2 to 4 of
+[ROADMAP.md](../ROADMAP.md) "G1", and the ids of new items are assigned in
+`internal/engagement/report/fixed.go` then). The GCP collector words each cloud asset's
+coverage as a plan per area ([gcp-collector.md](gcp-collector.md#reporting-and-coverage)),
+read like every collector's plan; which areas a plan feeds comes from the asset's plan,
+not from the collector's name. Until it lands, the Cloud configuration row reads
+`collector_not_built` as the table says.
+
+- *Cloud configuration* judges buckets and access granted to anyone on a project, folder or
+  organization, administrator roles held by service accounts, user-managed service account
+  keys, Cloud SQL public addresses and SSL, and firewall rules open to the internet.
+  Administrator roles held by people are judged under Identity and access and named by the
+  Cloud configuration plan as such. Its not-judged list becomes: organization policies
+  (apart from the one read that only disproves a public bucket), who can act as a service
+  account, trust from GitHub workflows to the project, secrets and SSH keys in VM metadata,
+  who can invoke Cloud Run services and Cloud Functions, access granted to anyone on
+  resources other than buckets, projects, folders and organizations, Kubernetes cluster
+  settings, API keys and who can manage billing. Disk snapshots and images leave "storage
+  buckets and disk snapshots anyone can read" and join that list.
+- *Data stores and backups* gains the sub-item "Backups of cloud databases and declared
+  backup buckets"; its not-judged list gains the data inside databases and buckets
+  (settings are read, contents never) and whether a backup restores. One readout line counts the other buckets with neither
+  versioning nor a retention policy ("N buckets have neither versioning nor a retention
+  policy; none was declared as holding backups"); they are not findings.
+- *Logging and incident readiness* gains the sub-item "Cloud audit log configuration" and
+  keeps as not judged whether anyone is alerted on what the logs show and how long logs are
+  kept; "cloud audit logs" leaves its list.
+- *Declared, not verified.* A `data.backups[].resource` has three outcomes: verified to
+  exist (the bucket is in a complete bucket list of its project), outside scope, or not
+  found (not in a complete list).
+- *Always under "Not checked":* virtual machines' contents were not read unless the VM is
+  also a host you listed; projects outside the roots were not read; for a project root with a
+  parent, the roles and audit settings granted on the folder or organization above it
+  were not read.
+
 **The lists are fixed, whatever rules are built** (contract from E9 step 2). Each row's
 sub-items come from the practitioner's list for the area, not from the rules that exist,
 so a reader can tell *checked* from *checked thinly*. The right-hand column is the

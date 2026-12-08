@@ -84,6 +84,10 @@ Decided by the maintainer:
   read-only on a real tenant, not measured."
 - 0.0.3 slices are pull requests into `release/v0.0.3`, as 0.0.2's were into
   `release/v0.0.2`.
+- **2026-12-08:** the GCP part of the lab is not sealed before G1's first commit, as
+  2026-10-25 decided: G1 is built first and the GCP part sealed after it. G1 has no blind
+  development measurement. This departs from "Rules for every release", "The lab comes
+  before the checks it measures", for G1, as the host-depth slices G5 and G8 did.
 
 Which gates the lab decision defers, and which still apply:
 
@@ -2451,7 +2455,7 @@ the feature a company pays for a second time: comparing two runs. Still rules on
 | Question | Decision |
 |---|---|
 | Which cloud first? | GCP, with a project or organization root (`cloud: gcp:<project>` or `gcp:organizations/<id>`); see the 0.0.2 decision on why. |
-| Credentials? | Application Default Credentials or a service account from the environment, never the engagement file. Recommended roles: Security Reviewer and Cloud Asset Viewer. Broader grants are reported as a finding; scheck still calls only its declared read list. |
+| Credentials? | Application Default Credentials or a service account from the environment, never the engagement file. Recommended roles (decided 2026-12-08): Security Reviewer and Browser, with no Cloud Asset role, since G1 does not use Cloud Asset Inventory; an optional extra role lets one rule read a bucket's effective organization policy (`spec/gcp-collector.md`, "Credentials"). A broader grant is an unranked run note (`gcp_credential_warning`), as GitHub's and Workspace's, never a posture finding; scheck still calls only its declared read list. |
 | Data stores? | Judged from the control plane (public IP, authorized networks, SSL requirement, backups), not by connecting to them. |
 | Probes? | *probe* with `off`, `confirm` and `all`, only on assets with first-party evidence from inventory, a `host` or `url` root, a `network` root, or a `first_party` confirmation in the engagement file, which the report names as the evidence. |
 | A model? | No. New cross-asset links are multi-fact rules. |
@@ -2459,24 +2463,80 @@ the feature a company pays for a second time: comparing two runs. Still rules on
 
 ### G1 — GCP collector
 
-**Delivers:** a declared list of read API calls over Cloud Asset Inventory and the
-services it points at. Rules for: IAM bindings to `allUsers`/`allAuthenticatedUsers`;
-primitive roles (Owner, Editor) held by users and service accounts; user-managed
-service account keys and their age; firewall rules open to `0.0.0.0/0` on
+**Status: design.** The specification (step 0) is
+[spec/gcp-collector.md](spec/gcp-collector.md); no GCP op, binding, collector or rule exists.
+
+**Delivers:** a declared list of read API calls over the services' own current `GET`
+lists, plus two reviewed read-only `POST` classes. Rules for: IAM bindings to
+`allUsers`/`allAuthenticatedUsers` on projects, folders and organizations, and public
+buckets; primitive roles (Owner, Editor) held by users and service accounts;
+user-managed service account keys and their age; firewall rules open to `0.0.0.0/0` on
 administrative and database ports; Cloud SQL with a public IP and broad authorized
-networks, without SSL, or without automated backups; public buckets and buckets without
-versioning or retention; audit log configuration; which project holds the backups, for
-the intake question that asks.
+networks, without SSL, or without automated backups; public buckets, and the bucket declared to
+hold backups without versioning or a retention policy (decided 2026-12-08: other buckets are
+only counted in one readout line); audit log configuration; a personal Google account among
+the members (`gcp.personal_account_member`); a project with no organization
+(`gcp.project_without_organization`); which project holds the backups, for the intake
+question that asks.
+
+**Decisions** (the maintainer, 2026-12-08; they win over the define, design and research
+passes of that day where these differ):
+
+| Question | Decision |
+|---|---|
+| Read path | Each service's own current `GET` list: Compute firewalls, instances and forwarding rules; Cloud SQL Admin instances; Cloud Storage buckets and bucket IAM; IAM service accounts and their `USER_MANAGED` keys; Logging sinks and exclusions; Resource Manager projects and folders. Project, folder and organization IAM policies through `getIamPolicy`, a reviewed read-only `POST` with the literal body `{"options":{"requestedPolicyVersion":3}}`; the credential check through `testIamPermissions`, a reviewed read-only `POST` with a literal, versioned permission list. The gate admits exactly these two `POST` classes for GCP, each a registry entry with a literal body template and a cited provider document, enforced by the invariants test (`spec/scope.md`, "Methods and credentials") |
+| Cloud Asset Inventory | Not used in G1: its IAM data can be about 36 hours stale, field parity with the service APIs is unverified, and it needs the Cloud Asset Viewer and Service Usage Consumer roles and the API enabled in a quota project. Whether G2 adopts it is G2's decision |
+| Resources whose IAM is read | Projects, folders, organizations and buckets. The IAM of BigQuery datasets, disk images and snapshots, secrets, Cloud Run and the rest is not read, so those are on the fixed not-judged list; shared disk images (F-GCP-21) move there |
+| Names that come from a list | A bucket name or service account email is admitted only from the current list read of the same project; a project id under an organization root only from the organization's project list held by the gate |
+| Token scope | `https://www.googleapis.com/auth/cloud-platform`: the APIs needed do not all document `cloud-platform.read-only`, so read-only is enforced by the gate's declared list and the roles granted (to verify in the live test: whether the read-only scope is accepted; if so, prefer it) |
+| Recommended roles | Security Reviewer plus Browser; no Cloud Asset roles. Reading a bucket's effective public-access-prevention policy needs an extra role (`roles/orgpolicy.policyViewer` is the candidate, unconfirmed); without it the public-bucket rule abstains on an `inherited` bucket under an organization and names the role |
+| Credential file and quota project | The one ADC file is shared with Workspace, with no separate variable. No quota-project header unless the engagement file sets `assets.<cloud root>.quota_project`, which must be an in-scope project; the credential file's own quota project is never used |
+| Scanning credential | An unranked warning (`gcp_credential_warning`), as GitHub and Workspace, observed with `testIamPermissions` and a literal, versioned write-permission list, sent in Recon once for each project read, and reported as GitHub's is (the warning, and a `gcp_credential` note for none observed or unknown); a failed call is `unknown`, never "read-only" (`spec/scope.md`, "Methods and credentials") |
+| Declarations | All four: the resource locator `gcp:<project-id>/<kind>/<name>` (`intent.exposed_on_purpose[].resource`, `data.backups[].resource`, `accepted_risks[].subject`); a `cloud:` root as a key of `access.admins`; `people[].google`; and `data.matters_most` raising the `cloud` area of a cloud asset, capped at high (`logging` stays unmoved). The exposure-finding definition gains "a named resource readable by anyone" (`spec/engagement.md`) |
+| Identity ids | A human Owner or Editor uses the existing `identity.unexpected_admin`, `identity.unattributed_admin` and `identity.external_admin` on the cloud asset; the Cloud configuration row's plan names "administrator roles held by people" as judged under Identity and access |
+| Scope of G1 | The list above plus `gcp.project_without_organization` (F-GCP-22) and `gcp.personal_account_member` (F-GCP-11) |
+| Lab seal | The GCP part of the lab is not sealed before G1's first commit: G1 is built first and sealed later, and a seal made after G1's code exists is not blind for G1. G1 has no blind development measurement (G7) |
+| Lab rows | The frozen severity anchors win: the GCP fault rows the define pass listed are amended in `spec/lab.md`, "GCP project" |
+| Limits and resume | No project cap below 100 projects, tiers above; each list read for at most 10 pages; the `"gcp"` ceiling is the Workspace provider's; GCP reads are not reused on resume |
+| Reason codes | `unavailable:api_disabled`, `unavailable:quota_project`, `not_in_organization`, `unavailable:project_inactive` |
+| Gate design | The credential file loader is shared with Workspace and split from its grant; GCP is its own binding with a gate-held project set, a `"gcp"` provider with its own throttle, errors classified by reason and `SERVICE_DISABLED` keyed by consumer, and a projection set by the gate; typed evidence per kind in `internal/collector/gcp`; the report's coverage keyed on the asset's coverage plan, not on collector names |
+
+**Build steps** (one branch, one commit per step, one pull request into
+`release/v0.0.3`):
+
+0. **The specification** and the documents that agree with it. This step.
+1. **Gate binding and roots:** the `GCPADC` binding, the shared credential loader, the root
+   bind, the organization's hierarchy walk and project list, Recon wiring, the report's
+   area predicate; no rules.
+2. **IAM rules:** public bindings, service account roles, the identity ids on the cloud
+   asset, personal accounts, no organization, keys.
+3. **Firewall and Cloud SQL rules.**
+4. **Storage, backups and logging rules.**
+5. **The credential warning, the declarations and the interview** (Q1 to Q4, whose wording
+   the `client` subagent checks), coverage wording, the example under `docs/examples/`,
+   and the `make live` test (written; run only by the maintainer).
+
+Interview questions with their consumers (`spec/engagement.md`, "Intake"): the Owner and
+Editor holders each cloud root should have (`access.admins`), a personal Google account
+in use (`people[].google`), where backups are kept (`data.backups[].resource`), which
+buckets are public on purpose (`intent.exposed_on_purpose[].resource`). The question about
+backups reverses the cut of `data.backups` from the interview of 2026-10-12 ("E8").
 
 **Done when:** tests against a fake API server cover every rule's three outcomes; the
 collector makes only calls on its declared list; an opt-in live test (`make live`)
 reads a test project.
 
-**Carried from E7's definition** (2026-10-09): the definition of an exposure finding
-(`spec/engagement.md`, "Severity in context") must cover "a named resource readable by
-anyone" (a public bucket), as the high anchor "a bucket readable by anyone, not
-declared public" assumes; today it covers only a URL that answers or names its
-software.
+**Deferred to G4** (decided 2026-12-08): workload identity providers (F-GCP-18, X-05),
+Cloud Run invokers (F-GCP-17), secrets in VM metadata (F-GCP-14), project SSH keys
+(F-GCP-19), impersonation paths (F-GCP-12), organization policy overrides (F-GCP-20), the
+expansion of `group:` members through Cloud Identity, and the link from a person who left
+to their GCP roles. Also G4 (decided 2026-12-08): the IAM of resources other than buckets (disk
+images F-GCP-21, snapshots, datasets, secrets, Cloud Run), which G1 does not read.
+
+**Carried from E7's definition** (2026-10-09), closed by step 5: the definition of an
+exposure finding (`spec/engagement.md`, "Severity in context") covers "a named resource
+readable by anyone" (a public bucket), as the high anchor "a bucket readable by anyone,
+not declared public" assumes.
 
 ### G2 — first-party evidence from inventory
 
@@ -2486,6 +2546,10 @@ DNS zones suggest domain roots in the Scope stage, confirmed by the operator.
 
 **Done when:** a discovered address present in the inventory becomes first-party with
 that evidence named in the report; one absent from it stays observe-only.
+
+G1 reads the services' own lists (instances, forwarding rules) and not Cloud Asset
+Inventory (decided 2026-12-08); whether G2's inventory is those reads or Cloud Asset
+Inventory is G2's decision.
 
 ### G3 — probes
 
@@ -2566,22 +2630,30 @@ evidence is the operator's confirmation names that in the report.
 
 ### G4 — cross-asset rules and intake
 
-**Delivers:** multi-fact rules across collectors, for example a Cloud SQL instance with a
-public IP **and** an authorized network of `0.0.0.0/0` **and** no SSL requirement; a
-long-lived service account key **and** a GitHub workflow that deploys to the same
-project without workload identity federation; `deploys_to: production` repositories
-linked to the project they deploy to; declared admins and `people` against the
-project's IAM, with `group:` members expanded through Cloud Identity and
-`user:…@gmail.com` bindings a finding class of their own. `scheck init` asks about GCP
-and checks the credentials' scopes before the first run. Carried from E9 step 9
+**Delivers:** multi-fact rules across collectors, for example a long-lived service
+account key **and** a GitHub workflow that deploys to the same project without workload
+identity federation; `deploys_to: production` repositories linked to the project they
+deploy to; declared admins and `people` against the project's IAM with `group:` members
+expanded through Cloud Identity, and the link from a person who left to their GCP roles.
+G1 already fires a Cloud SQL instance with a public address, a wide authorized network and
+its SSL setting in one finding (`gcp.sql_public_authorized_networks`), compares declared
+admins with the users attributed through `people` addresses and fires on `user:` members
+of a consumer Google account (`gcp.personal_account_member`). G4 also owns the GCP faults G1
+defers: workload identity providers (F-GCP-18, X-05), Cloud Run invokers (F-GCP-17),
+secrets in VM metadata (F-GCP-14), project SSH keys (F-GCP-19), impersonation paths
+(F-GCP-12) and organization policy overrides (F-GCP-20). `scheck init` asks about GCP in
+G1, and its credential check is a request to the provider that Recon sends for each project
+read (`spec/engagement.md`, "Intake": no code path in `init` contacts a target), so G4 no
+longer checks the credentials' scopes in `init` before the first run (decided 2026-12-08). Carried from E9 step 9
 (2026-10-16), client interview wording: the SSH audience is hard to place as internet,
 vpn or lan; the Postgres example may be copied as a pattern; "a host holds the data" is
 unclear. Carried from E9 (2026-10-13): a
 finding for a contractor who can push to a production repository, or naming the push
 holders and contractors on `github.default_branch_unprotected`, with "at least" framing.
 
-**Done when:** every rule has its three fixtures, and intake reports missing or
-over-broad credentials before any target contact.
+**Done when:** every rule has its three fixtures. (G4's earlier "intake reports missing or
+over-broad credentials before any target contact" no longer applies to GCP: the credential
+check is G1's, in Recon.)
 
 ### G5 — host depth: credentials and exposure on disk
 
@@ -2927,13 +2999,15 @@ application areas of the coverage table move from *not assessed* to *assessed* o
 same sealed-label rule ([spec/lab.md](spec/lab.md): the GCP piece, its faults and
 decoys, and the cross-asset cases with GitHub, the domains and the cloud host). Decided
 2026-10-25: the GCP part is sealed before G1's first commit, as a development
-measurement; the project has no organization, so the lab exercises no organization root
-and no organization policy. The host-depth slices G5 and G8 landed with no seal, so
+measurement. **Decided 2026-12-08 (maintainer):** G1 is built first and the GCP part is
+sealed after it; a seal made after G1's code exists is not blind for G1, so G1 has no blind
+development measurement (`spec/lab.md`, "Late and not blind"). The project has no
+organization, so the lab exercises no organization root and no organization policy. The host-depth slices G5 and G8 landed with no seal, so
 host-depth faults sealed now are late for them. **Known gap:** there is no Workspace lab,
 so the 0.0.3 gates' "0.0.2 gates, re-run on the larger lab" hold no Workspace measurement;
 Workspace is recorded as "exercised read-only on a real tenant, not measured". The GCP
 test project is a lab piece and is deferred with the lab to v1.0.0 as a release gate; its
-development seal before G1's first commit is a development measurement
+development seal, now after G1 (2026-12-08), is a development measurement
 ([spec/lab.md](spec/lab.md), "`make live` and release gates").
 
 ### Release gates

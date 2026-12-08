@@ -1,0 +1,1054 @@
+# scheck — Google Cloud (GCP) collector specification
+
+The collector for `cloud: gcp:` roots (`internal/collector/gcp`, 0.0.3 G1): what it
+reads, what each rule fires on, is disproved by and abstains on, its base severity, and
+what the report never claims. Status: design. It becomes contract as each step of G1
+lands ([ROADMAP.md](../ROADMAP.md), "G1 — GCP collector"); until then it describes the
+target, not the build. No GCP op, binding, collector or rule exists.
+
+The maintainer decided its shape on 2026-12-08, from a `security-consultant` define pass
+of that day (rules, severities, coverage, wording, questions), a `modularity` design pass
+(the gate and the collector's package), and research of the providers' own documents
+("Provider references"). Where a decision of 2026-12-08 differs from those passes, the
+decision is what this file says, and "Open decisions" lists what is still open.
+
+The gate owns admission, sending, credentials, redaction and persistence
+([scope.md](scope.md#the-scope-gate)). Engagement supplies the declarations the rules
+read and the severity adjustments ([engagement.md](engagement.md), "People", "Admins",
+"Cloud resources", "Severity in context"), and remains the only report author;
+[report.md](report.md) and [runs.md](runs.md) govern the report and resume. The
+Google Workspace collector shares the credential file loader
+([workspace-collector.md](workspace-collector.md#credential-files-and-profiles)) and
+nothing else.
+
+**Build order** (one branch, one commit per step, one pull request into
+`release/v0.0.3`; decided 2026-12-08):
+
+| Step | Delivers |
+|---|---|
+| 0 | this specification and the documents that agree with it |
+| 1 | the gate binding, the root bind, the organization's project list, Recon wiring, the report's area predicate; no rules |
+| 2 | the IAM rules: public bindings, service account roles, the identity ids on the cloud asset, personal accounts, no organization, keys |
+| 3 | firewall and Cloud SQL rules |
+| 4 | storage, backups and logging rules |
+| 5 | the credential warning, the declarations and the interview, coverage wording, the example under `docs/examples/`, the `make live` test (written; run only by the maintainer) |
+
+G1 has no blind development measurement: the lab's GCP part is not sealed before G1's
+first commit, and a seal made after G1's code exists is not blind for G1 (decided
+2026-12-08; [lab.md](lab.md), "Sealing").
+
+## Boundary
+
+Every target operation is a compiled request through the gate's one `Send`. The methods
+are `GET`, two reviewed read-only `POST` classes, and the credential exchange:
+
+| Class | Request | Body |
+|---|---|---|
+| `getIamPolicy` | `POST` to the project, folder or organization (`cloudresourcemanager.googleapis.com/v3/{resource}:getIamPolicy`) | the literal `{"options":{"requestedPolicyVersion":3}}` |
+| `testIamPermissions` | `POST` to the project and, unconfirmed, the organization (`…:testIamPermissions`) | the literal `{"permissions":[…]}` of "The credential check", fixed by `CredentialPermissionsVersion` |
+| credential exchange | `POST` to `https://oauth2.googleapis.com/token`, private, as Workspace's baseline exchange | built by the gate; never evidence |
+
+The two reviewed classes are registry entries, each with a literal body template and a
+cited provider document ([scope.md](scope.md#methods-and-credentials)). The registry's
+invariants test rejects a `POST` op outside these classes, a body that is not a literal
+from the registry, and a class with no citation. A collector never supplies a body, and
+no request body is built from a target's response. `getIamPolicy` and
+`testIamPermissions` are `POST` because the provider defines them so; neither changes
+anything.
+
+What the collector never does: use an SDK, a subprocess, `gcloud` or the metadata
+server; impersonate a service account; call an endpoint that takes the token in the URL
+(tokeninfo) or an identity endpoint to learn who the credential is (no "whoami"); write
+anything, enable an API, create a sink or change a policy; list or read the objects in a
+bucket, a database's contents, or an instance's metadata values; connect to an instance
+or a database. Whatever a rule would need that is not on the declared list is *not
+read*, and coverage says so.
+
+**Cloud Asset Inventory is not used in G1** (decided 2026-12-08). Its IAM policy data
+"can be delayed by approximately 36 hours" [32]; whether its resource `data` carries the
+same fields as each service's own API is unverified; and it needs the Cloud Asset
+Viewer role, Service Usage Consumer and the API enabled in a quota project [33]. Each
+configuration read below is the service's own current `GET` list. Whether G2 adopts the
+inventory is G2's decision ([ROADMAP.md](../ROADMAP.md), "G2").
+
+Consequence, decided with it: the IAM policies of resources other than buckets (BigQuery
+datasets, disk images and snapshots, secrets, Cloud Run services and the rest) are not
+read in G1. `gcp.public_binding` judges project, folder and organization policies, and
+`gcp.bucket_public` judges buckets; the other resource types are on the fixed
+not-judged list ("Reporting and coverage"). Shared disk images (F-GCP-21 of
+[lab.md](lab.md)) move there.
+
+## Credentials
+
+**Restricted ADC.** The credential is the file `GOOGLE_APPLICATION_CREDENTIALS` names,
+otherwise the conventional local application default credentials file, of type
+`authorized_user` or `service_account` only
+([workspace-collector.md](workspace-collector.md#credential-files-and-profiles)). It
+never comes from the engagement file. The gate alone holds keys, refresh tokens, client
+secrets, assertions and access tokens (a service account's assertion is signed as Google documents [30]). The file loader is the one Workspace uses
+(`googleKey`, split in G1 step 1 from Workspace's grant: profile, delegated subject and
+profile scopes stay Workspace's). `SCHECK_WORKSPACE_SUBJECT` is never read for GCP: a
+service account's assertion carries no `sub`. No other credential source is supported:
+no external-account federation, no executable provider, no impersonation file.
+
+There is no separate environment variable for GCP (decided 2026-12-08): the file
+`GOOGLE_APPLICATION_CREDENTIALS` names, or the conventional local file that `gcloud`
+writes, is shared with Workspace.
+
+**The token's scope is `https://www.googleapis.com/auth/cloud-platform`.** The
+read-only scope `cloud-platform.read-only` is documented for Resource Manager, Logging
+and Cloud Storage bucket reads, and not for Compute, Cloud SQL Admin, IAM, the bucket
+IAM and ACL reads, or Organization Policy [20]. A credential that reads all of them
+carries the full scope, so read-only is not a property of the token. It is enforced by
+the gate (the declared list of ops, with no caller-supplied body and the two reviewed
+`POST` classes) and by the roles granted to the credential. The operator is told so
+plainly: a token with this scope can do more than scheck sends. *To verify in the live
+test (`make live`):* whether the read-only scope is accepted by each API; if it is,
+prefer it.
+
+**Quota project** (decided 2026-12-08). scheck sends no `x-goog-user-project` header
+unless the engagement file sets `assets.<cloud root>.quota_project: <project-id>`. The value
+must be a project under that root and not excluded, or intake exits 3. It is a scope
+decision recorded in the file and the audit log, never a credential. The quota project
+named in the credential file (`quota_project_id`) is never used, even when it is in scope.
+Sending the header needs `serviceusage.services.use` on that project [21], which neither
+recommended role holds. With a service account no quota project is needed, since its own
+project is charged [21]. With a user credential, an API that requires one answers
+`USER_PROJECT_DENIED` or names the missing quota project; the sub-items it stops carry
+`unavailable:quota_project`, whose detail says to use a service account or set
+`quota_project`. Google does not publish which APIs need the header, so *to verify in the
+live test:* which of the declared reads do for a user credential.
+
+**Recommended roles.** The credential holds **Security Reviewer** (`roles/iam.securityReviewer`)
+and **Browser** (`roles/browser`) on the root: the project, or the organization for an
+organization root. Security Reviewer holds the list and policy reads below
+(`resourcemanager.projects.getIamPolicy`, `folders.getIamPolicy`,
+`organizations.getIamPolicy`, `resourcemanager.projects.list`, `folders.list`,
+`storage.buckets.list`, `storage.buckets.getIamPolicy`, `cloudsql.instances.list`,
+`compute.firewalls.list`, `compute.instances.list`, `compute.forwardingRules.list`,
+`iam.serviceAccounts.list`, `iam.serviceAccountKeys.list`, `logging.sinks.list`)
+[26]. It does not hold `resourcemanager.projects.get`, `resourcemanager.folders.get`,
+`storage.buckets.get`, `cloudsql.instances.get` or `orgpolicy.policies.get` [26]. Browser
+adds `resourcemanager.projects.get` and `folders.get`, which the root bind and the
+project's `parent` need [27] [28]. No Cloud Asset role is recommended.
+
+The effective Organization Policy of a bucket's public access prevention
+(`gcp.org_policy_pap`) needs `orgpolicy.policies.get` [16], which Security Reviewer does
+not hold [26]. It is an optional extra grant, `roles/orgpolicy.policyViewer` being the likely
+candidate (*unconfirmed: to verify against the roles reference and in the live test*).
+Without it, `gcp.bucket_public` abstains on a bucket whose own setting is `inherited`
+under an organization, and says which role would let scheck read it.
+
+*To verify in the live test:* that Security Reviewer plus Browser grant every read of
+"Reads and projections" for a service account and for a user credential; whether
+`organizations.get` is in Browser (the organization root's bind); whether
+`projection=full` on the bucket list needs `storage.buckets.get`; and the permission the
+aggregated Compute lists require (the roles above hold `compute.instances.list` and
+`compute.forwardingRules.list`).
+
+A service must be enabled in the project for its reads to answer. scheck never enables
+one: it writes nothing ("Errors").
+
+### The credential check
+
+scheck does not refuse a credential that can write, and does not rank it
+([scope.md](scope.md#methods-and-credentials)). It reports it as an unranked run note,
+like GitHub's and Workspace's ([github-collector.md](github-collector.md#principal-and-resume)):
+the grants describe the assessment's set-up, not the client's posture, and a ranked
+finding would sit in "Fix these first" and vanish when the operator deletes the key. The
+posture risk is caught elsewhere, since the scanning principal is exempt from nothing:
+a human holding Owner fires `identity.unexpected_admin` or is a declared admin's note,
+a service account holding Owner fires `gcp.sa_owner`, and its key fires
+`gcp.sa_key_user_managed`.
+
+It is observed with no write: `testIamPermissions` with the literal list of write
+permissions below, sent in Recon, before the other reads of the asset, once for each
+project the run reads (decided 2026-12-08; under an organization root, for each project the
+hierarchy walk returned, within the project selection of "Roots and binding"). The response
+is the subset the caller holds; no role is needed to test permissions [29]. Whether the
+organization accepts the call is *unconfirmed* and the organization is not tested.
+
+| Permission tested (`CredentialPermissionsVersion`) | Why it is on the list |
+|---|---|
+| `resourcemanager.projects.setIamPolicy`, `resourcemanager.projects.delete` | change who has access; delete the project |
+| `iam.serviceAccountKeys.create`, `iam.serviceAccounts.actAs`, `iam.serviceAccounts.getAccessToken` | become any service account it can reach |
+| `storage.buckets.setIamPolicy`, `storage.objects.delete` | make a bucket public; delete its objects |
+| `storage.objects.get`, `secretmanager.versions.access` | read the data in buckets and secrets |
+| `compute.firewalls.update`, `compute.instances.setMetadata` | open the network; run code on a VM |
+| `cloudsql.instances.update`, `cloudsql.instances.delete` | reconfigure or delete a database |
+| `logging.sinks.update` | change where logs go |
+
+Outcomes:
+
+- `beyond_reads`, note kind `gcp_credential_warning`: at least one listed permission came
+  back. The note names those permissions (they are literals, safe to print), says scheck
+  sent only its declared reads and that effective write access beyond the list was not
+  tested, recommends a dedicated credential with the recommended roles, and says to
+  delete a key made for the assessment when it ends. `storage.objects.get` and
+  `secretmanager.versions.access` get their own sentence: "this credential can read the
+  data in your buckets and secrets; scheck did not".
+- `none_observed`: none came back. The note says so and that this is not a statement
+  that the credential is read-only; it never says "read-only".
+- `unknown`: the call failed, was refused, was cut or returned an unrecognized body.
+  The note says write capability was not determined. A failed call is never "read-only".
+
+The note is unranked: no severity, no acceptance, no part of the ranking, coverage or
+exit code. *To verify in the live test:* the most permissions one call accepts (the list
+above has 14), whether the answer accounts for deny policies and conditions, and that each
+permission resolves at a project as written.
+
+As GitHub's, the warning is the note kind `gcp_credential_warning` and the other two
+outcomes are the note kind `gcp_credential` (decided 2026-12-08). With several projects the
+outcomes combine as the worst: `beyond_reads` if any, else `unknown` if any, else
+`none_observed`, and the note lists the projects.
+
+## Roots and binding
+
+A root is `cloud: gcp:<project-id>` (canonical id `cloud:gcp:<project-id>`) or
+`cloud: gcp:organizations/<id>` ([engagement.md](engagement.md), "Identity, references
+and validation"; [scope.md](scope.md#what-is-in-scope)).
+
+**Project root.** `Bind` reads the project (`gcp.root_project`, `GET cloudresourcemanager.googleapis.com/v3/projects/{project}`).
+It requires the response's `projectId` to equal the declared id and keeps the project
+number (from `name`, `projects/{number}`), the `state` and the kind of `parent`
+(`organizations/…`, `folders/…` or none). A project whose `state` is not `ACTIVE` is not read: `unavailable:project_inactive`
+(decided 2026-12-08). The number is how an error's `consumer`
+is matched to the project ("Errors"). Under a project root the gate admits only
+requests whose `{project}` equals the root.
+
+**Organization root.** `Bind` reads the organization (`gcp.root_organization`,
+`GET cloudresourcemanager.googleapis.com/v3/organizations/{organization}`; *unconfirmed*: its permission and whether
+Browser holds it, "Credentials"). Recon then walks the hierarchy: the organization's
+direct projects and folders (`GET /v3/projects?parent=organizations/N`,
+`GET /v3/folders?parent=organizations/N`), and for each folder the same, to any depth.
+The gate holds the result in its session: the set of project ids the walk returned, and
+the set of folder ids, each after the exclusion drop below. A per-project read under an
+organization asset is refused (`refused:tenant_binding`) unless its project is in that
+set, and a folder policy read unless its folder is. Membership is decided in the gate
+alone, never by the engagement or the collector, because `Under` of a locator places
+any `gcp:` project under any organization root.
+
+**Exclusion.** `exclude: - cloud: gcp:<project-id>` is accepted when an organization root
+exists ([engagement.md](engagement.md), "Validation"). The project list is a list of
+excludable items keyed by `projectId`. An excluded project is dropped before storage and
+the audit records the count ([scope.md](scope.md#responses), "Exclusion in responses");
+it is never bound, so no later request names it. Until the list has been read whole, no
+per-project read is sent (`unavailable:exclusion_unknown`), as for Workspace users. A
+binding elsewhere that names a service account of an excluded project
+(`serviceAccount:x@<excluded>.iam.gserviceaccount.com`) is judged where it is bound,
+as evidence, like an external group member: the excerpt says "a service account of the
+excluded project <id>", and nothing about that account is read. The excluded project's
+own resources are never contacted.
+
+**A project declared and also under an organization root** is read once, with the
+organization's root, as a GitHub repository under an organization is. A declared project
+the organization's walk did not return is `not_in_organization`.
+
+**Admission of parameters.** Every request takes only typed parameters, and a parameter
+that names a target resource is admitted only from the *current list read of the same
+project*, as Workspace's user key is admitted from its inventory:
+
+| Parameter | Admitted when |
+|---|---|
+| project id | equals the project root; or is in the organization's project set held by the gate |
+| folder id | is in the organization's folder set |
+| organization id | equals the organization root |
+| bucket name | is in the current bucket list read of the same project |
+| service account email | is in the current service account list read of the same project |
+| page cursor | was returned by the same op's previous page |
+
+The names of the types are the implementation's. A caller-supplied value is refused,
+including a correct one; the gate fills every project parameter from its session.
+
+**Subjects.** Every gate subject is `cloud:gcp:<project>` or
+`cloud:gcp:organizations/<id>`. Buckets, firewall rules, keys and service accounts are
+the judgments' subjects (`finding.Subject`), not the gate's.
+
+**The shape of a run.** Recon binds the root, runs the credential check and, for an
+organization root, reads the hierarchy. Plan orders the projects and names the reads
+that will not be made. Check reads each project, cheapest reads first. Analyze runs
+`Judge`. A resume re-binds before it reuses anything.
+
+**Limits** (decided 2026-12-08). There is no project cap below 100 projects. Above 100,
+projects are read in tiers: `data.matters_most`, the `data.backups` project, declared
+assets, then the rest by name, with the selection line [report.md](report.md) requires. Each
+list is read for at most 10 pages. The compiled ceiling of provider `"gcp"` is the
+Workspace provider's. A cut marks a kind `Sampled`, so no rule disproves from it. A key
+list is one request per service account and a bucket's policy one per bucket, so a project's
+cost grows with its resources; the request budget that bounds a run is fixed with these
+numbers in step 1.
+
+**Resume.** Answers to GCP reads are not reused on resume, as Workspace's are not
+("Principal and resume"): a resume re-reads.
+
+## Reads and projections
+
+Cheapest reads come first: the root bind, the credential check, the hierarchy (an
+organization root only), the policies of the levels read, then per project the service
+accounts and their keys, buckets and their policies, firewall rules, instances and
+forwarding rules, Cloud SQL instances, log sinks and the optional organization policy
+read. Every op is a compiled request with typed parameters and a cursor; hosts are
+`cloudresourcemanager.googleapis.com`, `compute.googleapis.com`,
+`sqladmin.googleapis.com`, `storage.googleapis.com`, `iam.googleapis.com`,
+`logging.googleapis.com` and `orgpolicy.googleapis.com`, under their own provider
+`"gcp"` with its own throttle and ceiling, so a Workspace rate-limit stop does not stop
+GCP. The token exchange stays on `oauth2.googleapis.com` under provider `"google"`.
+
+| Op | Request | Paging | Kept fields | Permission | Ref |
+|---|---|---|---|---|---|
+| `gcp.root_project` | `GET cloudresourcemanager.googleapis.com/v3/projects/{project}` | none | `name`, `projectId`, `parent`, `state` | `resourcemanager.projects.get` | [1] [7] |
+| `gcp.root_organization` | `GET cloudresourcemanager.googleapis.com/v3/organizations/{organization}` | none | `name`, `state` | `resourcemanager.organizations.get` (*unconfirmed*) | [7] |
+| `gcp.projects` | `GET cloudresourcemanager.googleapis.com/v3/projects?parent={organizations/N or folders/N}` | `pageSize`, `pageToken`; maximum *unconfirmed* | `name`, `projectId`, `parent`, `state` | `resourcemanager.projects.list` on the parent | [2] [7] |
+| `gcp.folders` | `GET cloudresourcemanager.googleapis.com/v3/folders?parent={organizations/N or folders/N}` | as above | `name`, `parent`, `state` | `resourcemanager.folders.list` | [5] [7] |
+| `gcp.project_iam`, `gcp.folder_iam`, `gcp.organization_iam` | `POST cloudresourcemanager.googleapis.com/v3/{resource}:getIamPolicy`, body `{"options":{"requestedPolicyVersion":3}}` | none | `bindings[].role`, `bindings[].members`, `bindings[].condition.expression`, `auditConfigs[].service`, `auditConfigs[].auditLogConfigs[].logType`, `auditConfigs[].auditLogConfigs[].exemptedMembers` | `resourcemanager.{projects,folders,organizations}.getIamPolicy` | [3] [4] [7] |
+| `gcp.credential_test` | `POST cloudresourcemanager.googleapis.com/v3/{projects/{project} or organizations/{organization}}:testIamPermissions`, body `{"permissions":[…]}` | none | `permissions[]` | none required | [6] [29] |
+| `gcp.firewalls` | `GET compute.googleapis.com/compute/v1/projects/{project}/global/firewalls` | `maxResults` 500, `pageToken` | `name`, `network`, `direction`, `priority`, `disabled`, `sourceRanges`, `sourceTags`, `sourceServiceAccounts`, `targetTags`, `targetServiceAccounts`, `allowed[]` and `denied[]` with `IPProtocol` and `ports` | `compute.firewalls.list` | [9] |
+| `gcp.instances` | `GET compute.googleapis.com/compute/v1/projects/{project}/aggregated/instances?returnPartialSuccess=true` | `maxResults` 500, `pageToken` | per scope: `name`, `zone`, `status`, `tags.items`, `networkInterfaces[].network`, `networkInterfaces[].accessConfigs[].natIP`, `…type`, `networkInterfaces[].ipv6AccessConfigs[].externalIpv6`, `serviceAccounts[].email`, `serviceAccounts[].scopes`; the scope's `warning.code`; `unreachables` | `compute.instances.list` (*unconfirmed* for this call) | [9] |
+| `gcp.forwarding_rules` | `GET compute.googleapis.com/compute/v1/projects/{project}/aggregated/forwardingRules?returnPartialSuccess=true` | as above | per scope: `name`, `loadBalancingScheme`, `IPProtocol`, `portRange`, `ports`, `allPorts`, the scope's `warning.code`; `unreachables` | `compute.forwardingRules.list` (*unconfirmed* for this call) | [9] |
+| `gcp.sql_instances` | `GET sqladmin.googleapis.com/v1/projects/{project}/instances` | `maxResults` up to 1000, `pageToken` | `name`, `instanceType`, `settings.ipConfiguration.ipv4Enabled`, `….authorizedNetworks[].value`, `….sslMode`, `….requireSsl`, `….privateNetwork`, `settings.backupConfiguration.enabled`, `….pointInTimeRecoveryEnabled`, `settings.deletionProtectionEnabled` | `cloudsql.instances.list` | [10] |
+| `gcp.buckets` | `GET storage.googleapis.com/storage/v1/b?project={project}&projection=full` | `maxResults` 200 with `full`, `pageToken` | `name`, `iamConfiguration.uniformBucketLevelAccess.enabled`, `iamConfiguration.publicAccessPrevention`, `versioning.enabled`, `retentionPolicy.retentionPeriod`, `retentionPolicy.isLocked`, `softDeletePolicy.retentionDurationSeconds`, `acl[].entity`, `defaultObjectAcl[].entity` | `storage.buckets.list`; `projection=full` *unconfirmed* | [11] [13] |
+| `gcp.bucket_iam` | `GET storage.googleapis.com/storage/v1/b/{bucket}/iam?optionsRequestedPolicyVersion=3` | none | `bindings[].role`, `bindings[].members`, `bindings[].condition.expression` | `storage.buckets.getIamPolicy` | [12] |
+| `gcp.service_accounts` | `GET iam.googleapis.com/v1/projects/{project}/serviceAccounts` | `pageSize` 100, `pageToken` | `email`, `disabled` | `iam.serviceAccounts.list` | [8] |
+| `gcp.service_account_keys` | `GET iam.googleapis.com/v1/projects/{project}/serviceAccounts/{email}/keys?keyTypes=USER_MANAGED` | none | `keys[].name`, `keyType`, `keyOrigin`, `validAfterTime`, `validBeforeTime`, `disabled` | `iam.serviceAccountKeys.list` | [8] |
+| `gcp.logging_sinks` | `GET logging.googleapis.com/v2/projects/{project}/sinks` | `pageSize`, `pageToken`; maximum *unconfirmed* | `sinks[].name`, `disabled`, `filter`, `exclusions[].name`, `….filter`, `….disabled` | `logging.sinks.list` | [18] [19] |
+| `gcp.logging_exclusions` | `GET logging.googleapis.com/v2/projects/{project}/exclusions` | `pageSize`, `pageToken`; maximum *unconfirmed* | `exclusions[].name`, `….filter`, `….disabled` | `logging.exclusions.list` | [18] |
+| `gcp.org_policy_pap` | `GET orgpolicy.googleapis.com/v2/projects/{project}/policies/storage.publicAccessPrevention:getEffectivePolicy` | none | `spec.rules[].enforce` | `orgpolicy.policies.get` (optional role) | [16] [17] |
+
+Kept fields are what a rule reads: the projection is set by the gate for every GCP op, never by a collector. A field outside
+the list never reaches redaction, the audit log or the evidence file; the kept fields are
+redacted as every response is ([scope.md](scope.md#responses)).
+
+What the projections drop on purpose:
+
+- An instance's `metadata` (startup scripts and, sometimes, secrets), `labels` and
+  addresses other than the external ones. The value-dropping projection is required
+  though no G1 rule reads metadata; reading VM metadata for secrets is deferred to G4.
+- A service account key's `privateKeyData` (it appears only in a create response [8]),
+  and `keyAlgorithm`.
+- Condition titles and descriptions (free text), a sink's destination, filter and writer
+  identity, a bucket's object listing (never read), a Cloud SQL instance's addresses,
+  users, flags and labels.
+
+**Pages.** A list stopped by its page cap, a cursor the response does not give, or a
+response the gate cannot recognize makes the population incomplete ("Shared rules"). An
+empty page that carries a next cursor is not the end. The aggregated Compute lists key
+their items by scope. `returnPartialSuccess=true` is sent on both, a literal query value
+of the op; a non-empty `unreachables` makes the population incomplete, so rules fire on
+what was read and never disprove. A scope with the warning `NO_RESULTS_ON_PAGE` and no
+items is empty (*unconfirmed* [9]: to verify in the live test); any other warning
+(`UNREACHABLE` among them) leaves the population incomplete; a scope that holds items and
+a warning keeps its items, and the population is incomplete. A sink's `filter` is a kept
+field, redacted as every kept field is; its destination and writer identity are dropped.
+
+**Recognized absence is a table, not a JSON default.** A field the provider omits when
+false or empty is pinned per field, with its document; every field not in the table is
+unknown when absent and the rule abstains. The three rows below are proposed: no input
+cites a provider document for any of them, so each is confirmed against the provider's
+document and a live response before it counts. Proto3 JSON drops false and empty values,
+which is how "unknown" becomes "pass" if this is not pinned.
+
+| Absent field | Means | Document |
+|---|---|---|
+| a bucket's `versioning` | versioning is off | to pin: [11] and a live response |
+| a bucket's `retentionPolicy` | no retention policy | to pin: [11] and a live response |
+| `settings.ipConfiguration.authorizedNetworks` where `ipConfiguration` is present | no authorized network | to pin: [10] and a live response |
+
+*To pin in the live test before the rule that needs it can disprove:* whether a Cloud
+SQL instance with no public address returns `ipv4Enabled: false` or omits it; whether a
+firewall rule, a service account, a key and a sink return `disabled: false` or omit it;
+and whether `backupConfiguration.enabled`, `sslMode` and `softDeletePolicy` are returned
+when off or default. Until a field is in the table, its absence abstains. A Cloud SQL
+instance with no `backupConfiguration` is unknown, never "backups off".
+
+## Errors
+
+A response is classified by the provider's machine-readable reason, never by its
+message. Newer APIs answer in the AIP-193 shape (`error.details[]` with an `ErrorInfo`
+carrying `reason`, `domain` and `metadata`) [23], whose `reason` is stable while
+`message` may change [22]; Cloud Storage answers in the older shape (`error.errors[].reason`)
+[24]. The gate parses both, matches the reason names of [22] and [31], reads `metadata.consumer`, `metadata.service` and
+`metadata.permission` before the body is replaced by a fixed message, and keeps nothing
+else of an error body. Both reach the collector as a `Result`, never as a Go error. A 403
+is classified by reason before it is read as a rate limit: Compute answers a rate limit
+with a 403 `rateLimitExceeded` [25], and a missing permission is a 403 too.
+
+| Response | Reason | Effect (draft names) |
+|---|---|---|
+| 403 `SERVICE_DISABLED`, `consumer` is the project being read | the service is not enabled in it | `unavailable:api_disabled`; that family abstains. The detail names the service and says: "if you do not use <service> in this project, this is expected. Enabling it is a change you make; scheck does not." |
+| 403 `SERVICE_DISABLED`, `consumer` is another project (the quota project) | an API the reads need is off where the quota is charged | `unavailable:quota_project`; every GCP read of the session stops and the asset is not assessed. The detail names the consumer project and the service |
+| `USER_PROJECT_DENIED`, or a user credential with no usable quota project | the quota project is missing or refused | `unavailable:quota_project`; the detail: "Google refused to charge these reads to a quota project. Use a service account credential, or name an in-scope quota project (`quota_project`); scheck never charges a project outside your roots." |
+| 403 `IAM_PERMISSION_DENIED` (Storage `forbidden`, `insufficientPermissions`) | the credential lacks a permission | `insufficient_permission:<permission>`, the permission from `metadata.permission` when the provider names it; that family abstains. The detail names the role that grants it: Security Reviewer or Browser, or for `orgpolicy.policies.get` the role "Credentials" names |
+| `ACCESS_TOKEN_SCOPE_INSUFFICIENT` | the token's scope does not cover the API | `unavailable:token_scope` (draft); that API family abstains |
+| `RATE_LIMIT_EXCEEDED`; Storage 429 `usageLimits.rateLimitExceeded`; Compute 403 `rateLimitExceeded` | quota | `limit_reached`, exit 2 ([scope.md](scope.md#throttle-timeouts-and-retries)) |
+| 403 with no recognized reason | unclassified | `unavailable:forbidden_unrecognized`; never read as "nothing there" |
+
+No provider documents rate-limit headers for these APIs (*unconfirmed*); the throttle
+follows the compiled ceiling of provider `"gcp"` ([scope.md](scope.md#methods-and-credentials)).
+The `<api>` in a reason is the `metadata.service` value only when it is one of the
+declared hosts' services; otherwise the reason has no `<api>`. *To verify in the live
+test:* which consumer `SERVICE_DISABLED` names for a service account and for a user
+credential, and whether a 403 with no `ErrorInfo` occurs.
+
+Reason codes (decided 2026-12-08): `unavailable:api_disabled` for a service off in the
+project being read, `unavailable:quota_project` for a problem with the quota or consumer
+project, `not_in_organization` and `unavailable:project_inactive` ("Roots and binding").
+`unavailable:token_scope` and `unavailable:forbidden_unrecognized` are draft names, fixed
+when step 1 registers the codes in the report's reason table ([report.md](report.md),
+"Coverage").
+
+## Shared rules
+
+**Populations.** A list stopped by its page cap, an unreadable next cursor, a budget cut
+(`Sampled`) or an exclusion drop is incomplete. Over it a rule may fire and is never
+disproved, and its counts read "at least" ([scope.md](scope.md#responses)).
+
+**Standing gaps.** These leave their sub-item *partial* even when every rule decided,
+as R7's `Gap` does ([report.md](report.md), "The Hosts row"):
+
+| Gap | Applies when |
+|---|---|
+| `unavailable:inherited_policy_not_read` | a project root whose project has an organization or folder parent: the bindings and audit configuration above the project were not read |
+| `unavailable:group_members` | a `group:` member holds a role a rule asks about; G1 does not expand groups (G4 does, through Cloud Identity) |
+| `unavailable:iam_condition` | a conditional binding the rule cannot interpret. A pure expiry condition, `request.time < timestamp("<RFC 3339>")`, is interpreted: judged against the collection time of the policy read ("Time" in [engagement.md](engagement.md#severity-in-context)) |
+| `unavailable:object_acls` | a bucket without uniform bucket-level access: single objects may be public through object ACLs, which are not read |
+| `unavailable:hierarchical_firewall` | every root: a deny in an organization or folder firewall policy can block what a VPC rule allows, and no read of those policies is declared in G1 |
+
+**Service agents are not the company's accounts.** `ServiceAgentsVersion` is a versioned
+table of member patterns that never fire a rule about the company's accounts:
+`service-<n>@gcp-sa-*.iam.gserviceaccount.com`; `<n>@cloudservices.gserviceaccount.com`
+(which holds Editor by default); `service-<n>@compute-system.iam.gserviceaccount.com`;
+`service-<n>@container-engine-robot.iam.gserviceaccount.com`; and the other service agents
+Google lists, verified against Google's list when the table is written. The default
+compute service account (`<n>-compute@developer.gserviceaccount.com`), the App Engine
+default service account (`<project>@appspot.gserviceaccount.com`) and the legacy
+`<n>@cloudbuild.gserviceaccount.com` are the customer's and do fire. The readout lists
+the agents it set aside, as the OAuth rule lists its set-aside apps.
+
+**The scanning principal is not exempt.** Its own bindings and keys are judged like any
+other member's. No read identifies it: the gate does not look it up ("Boundary").
+
+**Attribution.** A `user:` member is attributed to a person by an exact, case-folded
+match against `people[].workspace` and `people[].google`; display names are never used
+([engagement.md](engagement.md), "People"). A `group:` member is never attributed; a
+`domain:` member is a whole domain. A `serviceAccount:` member is not a person. A member
+that starts with `deleted:` is a binding to an account that no longer exists: no rule fires
+on it and no person is attributed to it. The readout lists it: "<role> on <level> is still
+granted to a deleted account (<address>); remove the binding. If the account is restored
+within 30 days, it gets the role back."
+
+**Versioned data.** Each table is data with a version constant; a change to one changes
+its version and invalidates a persisted judgment resting on the old one, as the
+runtime table does ([host-collector.md](host-collector.md)):
+
+| Table | Holds |
+|---|---|
+| `ServiceAgentsVersion` | the service-agent patterns above |
+| `PortsVersion` | administration and database ports for the two firewall rules, and the source breadth threshold (a prefix of `/8` or shorter) |
+| `PrivilegedRolesVersion` | two lists. **`control`**: roles that give control of the project or its credentials: `roles/owner`, `roles/editor`, `roles/resourcemanager.projectIamAdmin`, `roles/resourcemanager.folderAdmin`, `roles/resourcemanager.folderIamAdmin`, `roles/resourcemanager.organizationAdmin`, `roles/iam.securityAdmin`, `roles/iam.roleAdmin`, `roles/iam.serviceAccountAdmin`, `roles/iam.serviceAccountKeyAdmin`, `roles/iam.serviceAccountTokenCreator`, `roles/iam.workloadIdentityPoolAdmin`, `roles/secretmanager.secretAccessor`, `roles/secretmanager.admin`, and any predefined role (`roles/<service>.<name>`) whose `<name>` is `admin` or ends in `Admin`. Custom roles are never in it: their permissions are not read, so they are "not recognized". `iam.serviceAccountUser`, `iam.serviceAccountViewer` and `iam.securityReviewer` are not control. The token-creator and secret-accessor entries count at any level read. Used by `gcp.public_admin_binding` and by `gcp.sa_key_user_managed`'s `attribute:privileged_account`. **`object_delete`**: `roles/storage.objectAdmin`, `roles/storage.objectUser`, `roles/storage.admin`, `roles/storage.legacyBucketWriter`, `roles/storage.legacyBucketOwner`, `roles/editor`, `roles/owner`; used by `gcp.backup_bucket_unprotected`'s raise |
+| `ConsumerDomainsVersion` | consumer Google account domains (`gmail.com`, `googlemail.com`) |
+| `CredentialPermissionsVersion` | the permissions of "The credential check" |
+| a bucket-role table | what a storage role allows, for the readout (name and rows fixed in step 4) |
+
+**Open decision:** where the port tables live. `PortsVersion` is the collector's own
+(the modularity design's choice), and it reads the same ports as R1 (databases) and R6
+(remote administration, `internal/engagement/rules`), to which SSH is added. No collector
+may import `internal/engagement`. Options: a leaf data package both import; a copy with a
+test that asserts equality; or a collector table that R1 and R6 do not share, each versioned
+alone. Left to step 3, which the implementer settles with `modularity`.
+
+## Rules
+
+Every rule returns shared `finding.Judgment` evidence with a declared subject and
+`fired`, `disproved` or `abstained`. Missing, null, unfamiliar, denied, redacted or
+truncated evidence is unknown. Definitions register from the collector beside `Judge`
+through `finding.Register`; the collector adds no file under `internal/finding`. Base
+severities are placed against the anchors of [engagement.md](engagement.md), "Severity
+in context", and are the define pass's of 2026-12-08, adopted by the maintainer. A
+raise is one of that table's rows or a collector's own `Attributes`; every attribute
+below stops at high. No rule here can reach critical by a raise: G1 has no `contradiction`
+source for a cloud resource.
+
+**Subjects** (decided 2026-12-08). Everything is lowercase except a member's type prefix,
+which is written as Google writes it (`user:`, `group:`, `domain:`, `serviceAccount:`); the
+address part of a member is lowercased. A level is `gcp:<project-id>`,
+`gcp:folders/<number>` or `gcp:organizations/<number>`. A member never contains `/`, so
+every form parses without ambiguity. An acceptance names the exact subject
+([engagement.md](engagement.md), "Accepted risks").
+
+| Rule | Subject | Example |
+|---|---|---|
+| `gcp.bucket_public` | `gcp:<project>/buckets/<bucket>` | `gcp:example-prod/buckets/example-exports` |
+| `gcp.public_admin_binding`, `gcp.public_binding` | the level | `gcp:example-prod`, `gcp:organizations/123456789012` |
+| `gcp.sa_owner`, `gcp.sa_editor` | `<level>/members/serviceAccount:<email>` | `gcp:example-prod/members/serviceAccount:123-compute@developer.gserviceaccount.com` |
+| `identity.unexpected_admin`, `identity.unattributed_admin`, `identity.external_admin` (cloud asset) | the bare lowercased address of a `user:` member, as on Workspace; `domain:<domain>` for a domain member. One finding per account per cloud asset; the excerpt lists every level and role where it is held | `alice@example.com`, `domain:example.com` |
+| `gcp.personal_account_member` | the bare lowercased address: it is about the account, not a grant, so it ties with the identity ids; levels and roles go in the excerpt | `bob.dev@gmail.com` |
+| `gcp.project_without_organization`, `gcp.data_access_logs_off` | `gcp:<project>` | `gcp:example-prod` |
+| `gcp.sa_key_user_managed` | `gcp:<project>/serviceAccounts/<email>`, `<project>` the account's own | `gcp:example-prod/serviceAccounts/deploy@example-prod.iam.gserviceaccount.com` |
+| `gcp.firewall_admin_port_open`, `gcp.firewall_db_port_open` | `gcp:<project>/firewalls/<rule>`, `<project>` owning the network (the Shared VPC host, below) | `gcp:example-prod/firewalls/default-allow-ssh` |
+| `gcp.sql_public_authorized_networks`, `gcp.sql_ssl_not_required`, `gcp.sql_backups_disabled` | `gcp:<project>/sql/<instance>` | `gcp:example-prod/sql/main` |
+| `gcp.backup_bucket_unprotected` | `gcp:<project>/buckets/<bucket>` | `gcp:example-backups/buckets/example-db-dumps` |
+| `gcp.audit_exempted_member` | `<level>/auditConfigs/<service>/<member>`, `<service>` as written (`allServices`, `storage.googleapis.com`) | `gcp:example-prod/auditConfigs/storage.googleapis.com/serviceAccount:backup@example-prod.iam.gserviceaccount.com` |
+| `gcp.audit_logs_excluded` | the `_Default` sink disabled or its filter: `gcp:<project>/sinks/_default`; an exclusion on it: `gcp:<project>/sinks/_default/exclusions/<name>`; a project-level exclusion: `gcp:<project>/exclusions/<name>`. If the live test shows the two lists are one, only the sink form is used | `gcp:example-prod/sinks/_default/exclusions/drop-gcs-reads` |
+
+**Impact sentences** (decided 2026-12-08). Each is the definition's `Impact`; `<…>` is
+filled by the excerpt builder.
+
+| Rule | Impact |
+|---|---|
+| `gcp.public_admin_binding` | "Anyone with a Google account, inside or outside your company, can change this <project / folder / organization> now: its settings, who has access, and its data. They need no invitation and no further step." |
+| `gcp.public_binding` | "Anyone, or anyone with any Google account, has the access listed below across this whole <project / folder / organization>, including resources added later, without being invited." |
+| `gcp.sa_owner` | "Anything that runs as this service account, and anyone holding one of its keys, can change every setting and every permission in the project, give themselves or others more access, and delete its data." |
+| `gcp.sa_editor` | "Anything that runs as this service account, and anyone holding one of its keys, can create, change and delete almost every resource in the project and read most of its data. A flaw in one application running as it becomes control of the project." |
+| `gcp.personal_account_member` | "This access does not follow your company's sign-in rules. You cannot require 2-step verification for it, see how it signs in, or remove it by suspending the person's work account when they leave." |
+| `gcp.project_without_organization` | "The project is owned by individual Google accounts, not by your company. If one of them leaves, loses the account or is phished, the company cannot step in, and no company-wide setting (2-step verification, blocking public sharing, blocking service account keys) applies to the project." |
+| `gcp.sa_key_user_managed` | "Whoever has a copy of this key file can act as the service account from anywhere, with no password and no second step, until the key is deleted. Key files end up on laptops, in CI settings and in chat, and nothing in Google Cloud tells you where the copies are." |
+| `gcp.firewall_admin_port_open` | "Anyone on the internet can try to connect to <service> on the instances listed. Automated login attempts start within minutes of an address appearing; then one weak or leaked password, or one unpatched service, is enough." |
+| `gcp.firewall_db_port_open` | "Anyone on the internet can try to connect to <database> on the instances listed. If the database listens there, its own sign-in is the only thing in the way." |
+| `gcp.sql_public_authorized_networks` | "Anyone on the internet can try to sign in to this database directly. Its database passwords are the only protection; a guessed, reused or leaked one gives the data." |
+| `gcp.sql_ssl_not_required` | "Connections that do not go through the Cloud SQL Auth Proxy may send the database password and the data unencrypted, readable by anyone on the network path." |
+| `gcp.sql_backups_disabled` | "If this database's data is deleted, corrupted, or encrypted by an attacker, Google Cloud has no automated copy to restore it from." |
+| `gcp.backup_bucket_unprotected` | "Anyone who obtains a credential allowed to delete objects in this bucket, such as the application's service account, can delete your backups for good. An attacker who wants a ransom does exactly that first." |
+| `gcp.audit_exempted_member` | "What <member> does with data in <service> is not written to the audit logs, so after an incident you cannot tell what it read or changed." |
+| `gcp.audit_logs_excluded` | "Audit log entries this exclusion matches are discarded before they are stored, so after an incident you cannot tell who read or changed the data they would have recorded." |
+| `gcp.data_access_logs_off` | "Nothing records who reads the files in your buckets, so after a leak you cannot tell what was taken or by whom. For Cloud SQL these logs cover requests made through Google Cloud; queries inside the database are logged only by the database's own audit settings." |
+
+**`data.matters_most` on a cloud asset** (decided 2026-12-08). It moves findings by area:
+identity, secrets, data and cloud; logging is never moved. Each definition states the
+raise. An entry naming an organization root moves the findings on every project read under
+it; one naming a project root moves that project's only. A `data.backups[].resource` is not
+a `data.matters_most` declaration and raises nothing.
+
+### Public resources
+
+**`gcp.bucket_public`: "A storage bucket can be read by anyone"**. Public access prevention is the bucket setting (`inherited` or `enforced`) and the organization constraint of the same name [15].
+
+| | |
+|---|---|
+| Area, base | cloud; high. Anchor: "a bucket readable by anyone, not declared public" |
+| Raises | `data.matters_most` on the project's cloud root (capped at high). No collector raise; no `contradiction` source exists for a resource |
+| Exposure | yes: `intent.exposed_on_purpose[].resource` naming the bucket lowers it to `info` ([engagement.md](engagement.md), "Severity in context") |
+| Subject | `gcp:<project>/buckets/<name>` |
+| Reads | `gcp.buckets` (the bucket's IAM settings, `acl`, `defaultObjectAcl`), `gcp.bucket_iam`, the project's `parent` (`gcp.root_project`), and on a project with an organization parent `gcp.org_policy_pap` |
+| Fires | a binding in the bucket's IAM policy grants any role to `allUsers` or `allAuthenticatedUsers`, or the bucket ACL or default object ACL has an entity for either, **and** public access prevention is not in force. Not in force: the bucket says `inherited` and the project has no organization, or the effective policy is read and not enforced. The excerpt names the role and what it allows ("read objects", "list object names", "write and delete objects"); a role not recognized fires with "what this role allows was not recognized". `allAuthenticatedUsers` is worded "anyone with any Google account, not only your users" |
+| Disproved | no public member in the bucket's IAM, bucket ACL or default object ACL, on reads that were complete and recognized (bucket ACLs show in bucket IAM as the legacy bucket roles [13], and the ACL fields are read too); **or** a public binding exists but public access prevention is `enforced`, on the bucket or by the effective policy, and the readout says "the public binding has no effect; remove it" |
+| Abstains | the bucket says `inherited`, it has an organization parent, and the effective policy was not read or not recognized (`unavailable:public_access_prevention`, with the remediation line naming the role that grants the read: "Credentials"); the IAM read failed; the ACL fields were not returned (it then fires on IAM evidence only and is never disproved); a conditional binding not interpreted; a bucket missing from an incomplete bucket list |
+| Standing gaps | `unavailable:object_acls` on a bucket without uniform bucket-level access [14]: objects may be public through object ACLs, which are not read; with uniform access on, the ACL list is empty and recognized as such |
+| Declarations read | `intent.exposed_on_purpose[].resource` (`ReadsDeclarations`) |
+| Decoys | a website bucket declared public (D-GCP-01): `info`. A bucket under a secure-by-default organization with public access prevention enforced never fires |
+| Impact | "Anyone who knows or guesses the bucket name can read what it holds, without signing in. Bucket names are often guessable, and scanners try them." |
+| Remediation | "If the bucket is not meant to be public, remove `allUsers` and `allAuthenticatedUsers` from its permissions and turn on public access prevention. If it is meant to be public (a website, public downloads), declare it under `intent.exposed_on_purpose` and keep nothing else in it." |
+| Not observed | what the bucket holds (a public website bucket that also holds `backups/`, lab X-07, needs an object listing, which is not read) |
+
+*Effective policy.* `getEffectivePolicy` returns the merged, evaluated policy [16]. Only
+a rule with `enforce: true` is recognized as enforced. What an effective policy with no
+`rules` means (not enforced, or the default) is *unconfirmed: to verify in the live test*;
+until then it is not recognized and the rule abstains. A project with no organization
+parent has no organization policy to read, and an `inherited` bucket there is not
+protected.
+
+**`gcp.public_admin_binding`: "Anyone with a Google account can take control of a cloud project, folder or organization"**
+
+| | |
+|---|---|
+| Area, base | cloud; **critical**: anyone on the internet can use it now, with no further step, and gets the tenant (a separate id from `gcp.public_binding` because the fix differs: whoever could change the project may already have, so the project must be checked for changes made through the grant) |
+| Raises | none (already critical; `data.matters_most` is recorded as not applied) |
+| Exposure | no |
+| Subject | the level |
+| Reads | `gcp.project_iam`, and under an organization root `gcp.folder_iam` and `gcp.organization_iam` |
+| Fires | `allUsers` or `allAuthenticatedUsers` holds a role in `PrivilegedRolesVersion`'s `control` list on a policy read, unconditional or with an expiry condition not yet passed at the policy read's collection time |
+| Disproved | over a policy read whole and recognized: no public member holds a `control` role |
+| Abstains | the policy read failed; a conditional binding not interpreted |
+| Remediation | "Remove `allUsers` and `allAuthenticatedUsers` from this <project / folder / organization> now. Then check its Admin Activity audit log for changes made by accounts outside your company since the grant was added, especially new members, new service account keys and changed firewall rules, and treat anything you cannot explain as an intrusion." |
+
+**`gcp.public_binding`: "A cloud project, folder or organization gives access to anyone"**
+
+| | |
+|---|---|
+| Area, base | cloud; high |
+| Raises | `data.matters_most` (capped) |
+| Exposure | no: a grant to anyone on a project, folder or organization also covers what is added there later, which no declaration can vouch for; accept it by subject when it is meant to be public |
+| Subject | the level |
+| Reads | `gcp.project_iam`, and under an organization root `gcp.folder_iam` and `gcp.organization_iam` |
+| Fires | a public member holds any role not in the `control` list: a custom role, a role scheck does not recognize ("what this role allows was not recognized"; it never fires the critical id, since scheck cannot show it gives control), and the invoker roles. No role is exempt at project, folder or organization level. For `roles/run.invoker` or `roles/cloudfunctions.invoker` the excerpt says: "every Cloud Run service (or Cloud Function) in <project>, including ones added later, can be called by anyone. To make one service public, grant this on that service, not on the project." |
+| Disproved | on a policy read whole and recognized, no public member. Above a project root's project, nothing was read (`unavailable:inherited_policy_not_read`) |
+| Abstains | the policy read failed; a conditional binding not interpreted |
+| Remediation | "Remove `allUsers` and `allAuthenticatedUsers` from this <project / folder / organization>. To publish something, grant access on that one resource (a bucket, a service) instead. Accept this finding by name only if everything in it, now and later, is meant to be public." |
+
+The policies of every other resource type are not read ("Boundary"); the coverage row
+says which levels were.
+
+### Service accounts with primitive roles
+
+**`gcp.sa_owner`: "A service account holds Owner"**
+
+| | |
+|---|---|
+| Area, base | cloud; high (anchor: "the GCP Owner role on a service account") |
+| Raises | `data.matters_most` (capped) |
+| Exposure | no |
+| Subject | `<level>/members/serviceAccount:<email>` |
+| Reads | `gcp.project_iam` and, under an organization root, `gcp.folder_iam`, `gcp.organization_iam` |
+| Ceiling, declarations | none; no declaration is read |
+| Decoys | Google-managed service agents holding the roles they get by default (D-GCP-07) |
+| Fires | a `serviceAccount:` member not in `ServiceAgentsVersion` holds `roles/owner` on a project, folder or organization that was read |
+| Disproved | over a policy read whole and recognized, none |
+| Abstains | a conditional binding not interpreted; on an incomplete population it fires and never disproves |
+| Remediation | "Give this service account only the roles its job needs, and remove Owner. Owner lets anything that runs as it, or anyone holding one of its keys, change every setting and every permission in the project." |
+
+**`gcp.sa_editor`: "A service account holds Editor"** (the default compute service account
+is the usual case)
+
+| | |
+|---|---|
+| Area, base | cloud; medium |
+| Raises | `attribute:runs_workload` +1: an instance in the instance list runs as this account with the `cloud-platform` scope (F-GCP-13 folded in as an attribute, not a separate finding); `data.matters_most` +1. Both stop at high |
+| Subject | as `gcp.sa_owner` |
+| Reads | the policies of `gcp.sa_owner`, and `gcp.instances` for the attribute |
+| Exposure, ceiling, declarations | no; none; none |
+| Fires | the account holds `roles/editor`, as above |
+| Disproved | as `gcp.sa_owner` |
+| Abstains | as `gcp.sa_owner`; the attribute is not applied when the instance list is incomplete |
+| Decoys | `<n>@cloudservices.gserviceaccount.com` holding Editor; a VM using the default account with the default narrow scopes does not raise |
+| Trap | "Editor on the default compute account" fires in almost every project created before 2024 (automatic grants). It is real, and medium until a workload with broad scopes uses the account |
+| Remediation | "Remove Editor from this account. Give the workloads that use it their own service account with only the roles they need. Google grants Editor to the default compute account automatically in older projects; new organizations turn that off." |
+
+### People with primitive roles
+
+The cloud asset uses the identity rules that already exist, not new `gcp.*` ids
+(decided 2026-12-08): the readout's person items tie them across tenants, the G4 leaver
+link needs identity-area findings, and `data.matters_most` already moves the identity
+area. Their definitions are provider-neutral
+([workspace-collector.md](workspace-collector.md#rules)).
+
+| Id | Base | Fires on GCP |
+|---|---|---|
+| `identity.unexpected_admin` | medium | an attributed `user:` member holds Owner or Editor and is not in `access.admins[<cloud root>]` |
+| `identity.unattributed_admin` | high | an Owner or Editor holder matches no `people` handle, and people context exists for the cloud root |
+| `identity.external_admin` | medium | a declared contractor holds Owner or Editor |
+
+`data.matters_most` moves them on the cloud asset, as it moves the identity area.
+
+Details: a declared admin who holds Owner is a readout note, not a finding
+([engagement.md](engagement.md), "Severity in context"). A `group:` member abstains with
+`unavailable:group_members`, and the readout lists the group. `domain:example.com` holding
+Owner or Editor is `identity.unattributed_admin` with `attribute:whole_domain` (already
+high; the excerpt says "every account in example.com"). With no `access.admins[<cloud
+root>]` the rules abstain, and the readout prints "These accounts hold Owner or Editor in
+<project>: …". `access.admins` and `people` are already declarations the identity area
+reads (`ReadsDeclarations`). Under an organization root the organization root's
+`access.admins` entry applies to every project read under it; a project that is also a root
+of its own uses its own entry when it has one, else the organization's (decided 2026-12-08). The Cloud configuration row's plan
+names "administrator roles held by people" as judged under Identity and access
+("Reporting and coverage").
+
+**`gcp.personal_account_member`: "A personal Google account has access to a company cloud project"**
+
+| | |
+|---|---|
+| Area, base | identity; medium |
+| Raises | `attribute:primitive_role` +1 when the role is Owner or Editor (high, capped); `data.matters_most` +1 |
+| Subject | the bare lowercased address; levels and roles are in the excerpt |
+| Reads | the policies of `gcp.sa_owner`, and the project's `parent` (`gcp.root_project`) |
+| Exposure, ceiling | no; none |
+| Declarations read | `people` (`ReadsDeclarations`, identity area) |
+| Fires | a `user:` member in `ConsumerDomainsVersion` (`gmail.com`, `googlemail.com`) holds any role, **and** the project has an organization parent. With none, there are no company accounts to stand out from and `gcp.project_without_organization` carries them |
+| Disproved | over policies read whole, none |
+| Abstains | an incomplete population (fire only) |
+| Remediation | "Move this person to their company account and remove the personal one. The company cannot enforce 2-step verification on a personal account, cannot suspend it when the person leaves, and cannot recover it." |
+
+**`gcp.project_without_organization`: "The cloud project belongs to no organization"**
+
+| | |
+|---|---|
+| Area, base | identity; medium |
+| Raises | `attribute:personal_owner` +1 when an Owner is a consumer account (high); `data.matters_most` +1 |
+| Subject | `gcp:<project>` |
+| Reads | `gcp.root_project`, and `gcp.project_iam` for the Owners |
+| Exposure, ceiling, declarations | no; none; none (identity area) |
+| Fires | `gcp.root_project` returned no `parent` |
+| Disproved | `parent` is `organizations/…` or `folders/…` |
+| Abstains | the read failed |
+| Remediation | "Move the project into your company's Google Cloud organization (create one from your Workspace if you have none). Until then the people who own it, not the company, control it, and offboarding depends on their goodwill." The excerpt lists the Owners |
+
+### Service account keys
+
+**`gcp.sa_key_user_managed`: "A service account has a long-lived key"**
+
+| | |
+|---|---|
+| Area, base | cloud; medium: a key never expires, works from anywhere and has no second factor, but it must leak first |
+| Raises | `attribute:privileged_account` +1 when the account holds a role in `PrivilegedRolesVersion` on a policy read (`PrivilegedRolesVersion`, `control` list); `data.matters_most` +1. High at most |
+| Exposure | no |
+| Ceiling, declarations | none; none |
+| Reads | `gcp.service_accounts`, `gcp.service_account_keys`, and the policies of `gcp.sa_owner` for the raise |
+| Subject | the service account (`gcp:<project>/serviceAccounts/<email>`), not the key: an acceptance says "this account may use keys", which is how clients accept an on-premises agent, and a per-key subject would lapse on every rotation |
+| Fires | the account is not disabled and has at least one key with `keyType: USER_MANAGED` (`keyOrigin` either value), not `disabled`, whose `validBeforeTime` has not passed at the key list read's collection time. The excerpt lists each key with its age: "created 2024-03-02, 1,011 days before the key read of 2026-12-08" |
+| Age | shown, and used to order instances. It is not a raise and not a condition: a three-day-old key in a CI secret is as usable as a three-year-old one |
+| Disproved | over a key list read for this account: no key, or every key disabled or expired |
+| Abstains | the key list failed or was cut; a key's times are malformed (`validAfterTime` later than the read's collection time plus 5 minutes); no collection time recorded (`unavailable:collection_time`) |
+| Decoys | D-GCP-02, a narrow and declared key: medium at most, and accepted by subject |
+| Trap | keys for monitoring and logging agents outside Google Cloud: real, medium, accepted by subject |
+| Remediation | "Delete keys nobody uses. For workloads on Google Cloud, use the attached service account. For GitHub Actions, use workload identity federation. Where a key is unavoidable, keep it in one secret store and rotate it at least every 90 days. Google Cloud can show when each key was last used." |
+| Not observed | when the key was last used (a Policy Analyzer read, not declared) |
+
+**The scanning credential's own key** (decided 2026-12-08). The credential's `private_key_id`,
+which is not a secret, reaches the collector. When a key's id matches it, the excerpt adds
+"this is the key scheck authenticated with" and the remediation adds "delete it when the
+assessment ends; prefer impersonation over a key".
+
+### Network
+
+Two ids, since the fixes differ: Identity-Aware Proxy for administration, a private
+address for databases. Both read `PortsVersion` ("Shared rules").
+
+**`gcp.firewall_admin_port_open`: "A firewall rule lets the whole internet reach an administration port"**
+and **`gcp.firewall_db_port_open`: "A firewall rule lets the whole internet reach a database port"**
+
+| | |
+|---|---|
+| Area, base | cloud; medium for both |
+| Raises | `unauthenticated_default` +1 for the Docker API without TLS and etcd, as R6 does; `data.matters_most` +1. **Ceiling high** on both, worded as R1's: "whether anything listens there and its own sign-in were not read" |
+| Exposure | no: declaring SSH internet-facing does not make Identity-Aware Proxy the wrong fix; accept by subject |
+| Subject | `gcp:<project>/firewalls/<rule>` |
+| Reads | `gcp.firewalls`, `gcp.instances`, `gcp.forwarding_rules` |
+| Fires | all hold. (1) The rule is `INGRESS`, not disabled and has `allowed[]`. (2) A source range is `0.0.0.0/0` or `::/0`, or has a prefix of `/8` or shorter (the excerpt names the range). (3) A port in the table is covered: protocol `all`, tcp with no port list, or a range that contains it. (4) At least one instance in the rule's network matches its target (no target means every instance; otherwise by `targetTags` or `targetServiceAccounts`) **and has an external address**. An instance matches only when its `status` is `PROVISIONING`, `STAGING`, `RUNNING` or `REPAIRING`; `STOPPING`, `STOPPED`, `TERMINATED`, `SUSPENDING` and `SUSPENDED` do not match, and an absent or unrecognized `status` makes the rule abstain (`unavailable:instance_status`). (5) No `denied[]` rule with a lower priority number, matching sources and ports, covers the same targets; a deny whose source is only tags or service accounts does not block the internet and does not override. An ingress rule with none of `sourceRanges`, `sourceTags` and `sourceServiceAccounts` abstains until the live test pins what the API returns for it |
+| Disproved | over complete firewall and instance lists: no rule meets (1) to (3); or every matched instance lacks an external address and the project has no `EXTERNAL` or `EXTERNAL_MANAGED` forwarding rule that can carry the rule's port (`IPProtocol`, `portRange`, `ports`, `allPorts`); or no instance matches (a dormant rule, listed in the readout); or a deny overrides as in (5). When the only instances the rule would reach with an external address are stopped or suspended, it is disproved and the readout says "`<rule>` would let the internet reach <port> on <instance> (stopped) once it starts; remove or narrow it before then." The excerpt says which condition |
+| Abstains | matched instances have no external address but an external forwarding rule that can carry the port exists (`unavailable:external_load_balancer`; G2 maps load balancers); instances use a Shared VPC host's network whose rules were not read (`unavailable:shared_vpc_host`, below); a deny's targets cannot be resolved; any list is incomplete. Every root carries the `hierarchical_firewall` gap |
+| Decoys | `35.235.240.0/20` (Identity-Aware Proxy) and Google's health-check ranges `130.211.0.0/22` and `35.191.0.0/16` are not the internet. Ports 80 and 443 are in neither table. `default-allow-internal` (`10.128.0.0/9`) does not fire |
+| Trap | `default-allow-ssh` and `default-allow-rdp` exist in every project with the default network. They are a finding only when an instance with an external address sits behind them, which is condition (4) |
+| Remediation (administration) | "Allow SSH and RDP only from Identity-Aware Proxy (35.235.240.0/20) and connect with `gcloud compute ssh --tunnel-through-iap`, or only from your office or VPN addresses. Delete `default-allow-ssh` and `default-allow-rdp` if you do not use them." |
+| Remediation (database) | "Remove internet access to this port. Give the database a private address, and connect from outside through a bastion or IAP tunnel, or for Cloud SQL through the Cloud SQL Auth Proxy." |
+
+**Shared VPC.** A firewall rule lives in the project that owns its network, so it never
+names another project. An instance whose `networkInterfaces[].network` names a network in
+another project (a Shared VPC service project) is not matched against this project's rules.
+Under an organization root where that host project is read, the host project's rules are
+joined with the instances of every read project attached to its networks, and the subject
+is the host project's rule; this join stays inside the collector, over projects it read.
+Where the host project is not read, those instances carry `unavailable:shared_vpc_host`:
+"<n> instances use a network of <host project>, whose firewall rules were not read."
+
+### Cloud SQL
+
+**`gcp.sql_public_authorized_networks`: "A Cloud SQL database accepts connections from a wide range of the internet"**
+
+| | |
+|---|---|
+| Area, base | cloud; high. It is one stuffed or leaked database password from the data, and unlike `db.listens_unfiltered`, internet reach is observed here, not declared |
+| Raises | `data.matters_most` (capped). **Ceiling high**: "the database's own sign-in was not read" |
+| Exposure | no |
+| Reads | `gcp.sql_instances` |
+| Declarations | none |
+| Subject | `gcp:<project>/sql/<instance>` |
+| Fires | `ipv4Enabled: true` and an `authorizedNetworks[].value` of `0.0.0.0/0` or a prefix of `/8` or shorter. The excerpt adds whether SSL is required |
+| Disproved | `ipv4Enabled: false`; or a recognized `authorizedNetworks` that is empty or holds only narrower ranges. The readout lists the named ranges: "these addresses can connect directly" |
+| Abstains | `ipConfiguration` absent; an unrecognized value |
+| Decoy | D-GCP-04: a public address with no authorized networks is reached only through the Auth Proxy or connectors and is disproved, never "public = reachable" |
+| Remediation | "Remove the wide authorized network. Connect through the Cloud SQL Auth Proxy or connectors, which check Google Cloud permissions before any database password, or give the instance a private address only." |
+
+**`gcp.sql_ssl_not_required`: "A Cloud SQL database accepts unencrypted connections"**
+
+| | |
+|---|---|
+| Area, base | cloud; low |
+| Reads, subject | `gcp.sql_instances`; `gcp:<project>/sql/<instance>` |
+| Exposure, ceiling, declarations | no; none; none |
+| Raises | `attribute:public_ip_direct` +1 when `ipv4Enabled` and any authorized network exists (medium); `data.matters_most` +1 (medium, or high with the attribute) |
+| Fires | `sslMode: ALLOW_UNENCRYPTED_AND_ENCRYPTED`, or `sslMode` absent and `requireSsl: false` (legacy; the documents say `sslMode` has priority [10]) |
+| Disproved | `ENCRYPTED_ONLY` or `TRUSTED_CLIENT_CERTIFICATE_REQUIRED` |
+| Abstains | both fields absent |
+| Remediation | "Set the instance to require encrypted connections (`ENCRYPTED_ONLY`). Connections through the Auth Proxy are already encrypted; this protects direct ones." |
+
+**`gcp.sql_backups_disabled`: "Automated backups are off for a Cloud SQL database"**
+
+| | |
+|---|---|
+| Area, base | **data**, so that `data.matters_most` raises it; medium |
+| Raises | `data.matters_most` +1 (high) |
+| Subject | `gcp:<project>/sql/<instance>` |
+| Reads | `gcp.sql_instances` |
+| Exposure, ceiling | no; none |
+| Fires | `settings.backupConfiguration.enabled: false` on a primary instance |
+| Disproved | `true`; or `instanceType` is a read replica (not applicable) |
+| Abstains | `backupConfiguration` absent; `instanceType` unknown |
+| Declarations | `data.backups` entries are shown in the excerpt ("you declared backups at …, not verified"); they never disprove |
+| Remediation | "Turn on automated backups and point-in-time recovery. Turn on deletion protection: deleting an instance also deletes its automated backups unless you choose to keep them. If you also export dumps, keep them in another project, so that one compromised Owner cannot delete both." |
+
+### Declared backups
+
+**`gcp.backup_bucket_unprotected`: "The bucket you said holds backups can be emptied for good"**
+
+| | |
+|---|---|
+| Area, base | data; medium |
+| Raises | `attribute:workload_can_delete` +1 when a service account not in `ServiceAgentsVersion` holds `storage.objects.delete` on the bucket through a role in `PrivilegedRolesVersion`'s `object_delete` list, on the bucket's policy or a project policy read; `data.matters_most` +1. High at most |
+| Subject | `gcp:<project>/buckets/<name>` |
+| Reads | `gcp.buckets`, `gcp.bucket_iam`, and the project policy of `gcp.sa_owner` for the raise |
+| Exposure, ceiling | no; none |
+| Fires | a bucket named by `data.backups[].resource` has `versioning` off **and** no `retentionPolicy`. The excerpt states the soft-delete duration: "deleted objects can be recovered for 7 days, if someone notices" |
+| Disproved | a retention policy is present (the excerpt says whether it is locked); or versioning is on. A versioning-only disproval says "anyone who can delete objects can still delete old versions; a locked retention policy is what holds" |
+| Abstains | per-object retention enabled on the bucket (`objectRetention`, not read by a declared op: the field is unconfirmed, and the rule abstains on it only if the live test finds it); the bucket read failed; the bucket is not in a complete bucket list of its project |
+| Not applicable | no `data.backups[].resource` names a bucket under a cloud root |
+| Declarations read | `data.backups` (`ReadsDeclarations`) |
+| Trap | buckets nobody declared as backups never fire (decided 2026-12-08: versioning and retention are judged on declared backup buckets only). The readout prints one line, "N buckets have neither versioning nor a retention policy; none was declared as holding backups", and no finding: applying the rule to every bucket would fire on nearly all |
+| Remediation | "Add a retention policy to the backup bucket (lock it once you are sure of the period), or at least turn on versioning. Make sure the application's service account can write new backups but cannot delete them." |
+
+### Audit logs
+
+The first rules of the Logging row. Admin Activity logs go to `_Required` and cannot be
+excluded: no wording says "admin activity is not logged" [19].
+
+**`gcp.audit_exempted_member`: "Someone's activity is exempted from audit logs"**
+
+| | |
+|---|---|
+| Area, base | logging; medium (the lab expected high; the anchor wins, [lab.md](lab.md)) |
+| Subject | `<level>/auditConfigs/<service>/<member>` |
+| Reads | the policies of `gcp.sa_owner` (`auditConfigs`) |
+| Exposure, ceiling, declarations | no; none; none |
+| Fires | `auditConfigs[].auditLogConfigs[].exemptedMembers` is non-empty in any policy read. It fires on presence, partial evidence included |
+| Disproved | the full chain of policies was read (organization, folders and project under an organization root; or a project with no parent) and none has exemptions |
+| Abstains | `auditConfigs` not read; a project root with a parent can still fire but is not disproved |
+| Trap | service accounts exempted to cut log cost are common: accept them by subject. A human exempted is the case that matters |
+| Remediation | "Remove the exemption unless it is a service account you exempted to reduce log volume; then accept it by name." |
+
+**`gcp.audit_logs_excluded`: "Audit logs are dropped before they are stored"**
+
+| | |
+|---|---|
+| Area, base | logging; medium |
+| Subject | the sink or exclusion ("Subjects") |
+| Reads | `gcp.logging_sinks` (the `_Default` sink and its `exclusions[]`) and `gcp.logging_exclusions` (the project's exclusions list, which the provider describes as the `_Default` sink's [18]; *to verify in the live test:* whether the two overlap) |
+| Exposure, ceiling, declarations | no; none; none |
+| Remediation | "Remove the exclusion, or narrow its filter so that it no longer matches audit logs, for example by adding `AND NOT LOG_ID(\"cloudaudit.googleapis.com/data_access\")`. If it was added to cut cost, send those logs to a cheaper log bucket or to Cloud Storage with a sink instead of discarding them. If the `_Default` sink is disabled, enable it." |
+| Fires | the `_Default` sink is `disabled: true`; or its own `filter` is edited to exclude Data Access logs (compared with Google's documented default filter; anything else not recognized abstains); or an enabled exclusion, on the sink or at project level, whose filter is recognized as matching Data Access audit logs: a top-level atom `LOG_ID("cloudaudit.googleapis.com/data_access")`, `logName:"cloudaudit.googleapis.com…"`, or `protoPayload.@type="type.googleapis.com/google.cloud.audit.AuditLog"`, alone or ANDed with recognized atoms |
+| Disproved | no enabled exclusion; or every one is recognized as restricted to non-audit logs (a `LOG_ID` or `logName` equality to a non-audit log, or a `resource.type` in a versioned list verified as never carrying audit logs); and an enabled sink other than `_Default` whose filter is empty or recognized as including Data Access audit logs keeps them (the excerpt names it) |
+| Abstains | any other filter: `unavailable:filter_not_recognized`, "scheck could not tell whether this exclusion drops audit logs". `resource.type="gcs_bucket"` drops Cloud Storage Data Access logs without naming them, which is why an unrecognized filter is never a pass; another enabled sink exists whose filter is not recognized |
+
+**`gcp.data_access_logs_off`: "Reads of your stored data are not logged"**
+
+| | |
+|---|---|
+| Area, base | logging; low |
+| Subject | `gcp:<project>` |
+| Reads | `gcp.buckets`, `gcp.sql_instances`, and the policies of `gcp.sa_owner` (`auditConfigs`) |
+| Exposure, ceiling, declarations | no; none; none |
+| Fires | the project holds at least one bucket or Cloud SQL instance, and the complete chain of policies enables `DATA_READ` for neither `allServices` nor the service concerned |
+| Disproved | enabled at any level read |
+| Abstains | a project root with an organization or folder parent and nothing enabled on the project itself (`unavailable:inherited_policy_not_read`); firing there would be a guess |
+| Remediation | "Turn on Data Access audit logs (data read) for Cloud Storage and Cloud SQL in the projects that hold customer data, so that after a leak you can tell what was read. It costs log volume; limit it to those services." |
+
+### Declarations the rules read
+
+`finding.ReadsDeclarations` is true for `gcp.bucket_public` (`intent.exposed_on_purpose`),
+`gcp.backup_bucket_unprotected` and `gcp.sql_backups_disabled` (`data.backups`), and for
+the identity ids as it already is (`access.admins`, `people`), so `scheck diff` reads them
+like a `declared:` rule across an edit of the file. Whether any other GCP id needs it is
+settled by the invariants test when each rule is built.
+
+## Reporting and coverage
+
+The collector words each cloud asset's coverage as one plan per area
+(`finding.CoveragePlan`), as Workspace's does; the report marks the plan and composes the
+row's reason ([report.md](report.md#coverage)). Which areas a plan feeds is read from the
+asset's coverage plan, not from the collector's name. Each rule id is in exactly one
+sub-item.
+
+**Cloud configuration**, one plan per cloud asset:
+
+| Sub-item | Rules | Standing limits |
+|---|---|---|
+| Storage buckets, and access granted to anyone on the project, folder or organization | `gcp.bucket_public`, `gcp.public_admin_binding`, `gcp.public_binding` | `object_acls`; `inherited_policy_not_read`; the levels whose policies were read |
+| Administrator roles held by people | judged under Identity and access (`identity.unexpected_admin`, `identity.unattributed_admin`, `identity.external_admin`) | `group_members`, `inherited_policy_not_read` |
+| Administrator roles held by service accounts, including the default ones | `gcp.sa_owner`, `gcp.sa_editor` | the same |
+| Long-lived service account keys and their age | `gcp.sa_key_user_managed` | "when each key was last used was not read" |
+| Databases with a public address or authorized networks open to anyone | `gcp.sql_public_authorized_networks`, `gcp.sql_ssl_not_required` | "who can sign in to each database was not read" |
+| Network firewall rules open to the whole internet | `gcp.firewall_admin_port_open`, `gcp.firewall_db_port_open` | `hierarchical_firewall`, `shared_vpc_host`, `external_load_balancer` |
+
+Identity and access carries `gcp.personal_account_member` and
+`gcp.project_without_organization`, with the identity ids on the cloud asset.
+
+**Not judged in this version** (the row's fixed list, as text; ids are assigned in
+`internal/engagement/report/fixed.go` when each item is written):
+
+- organization-wide guardrails (organization policies), apart from the one read that only
+  disproves a public bucket;
+- who can act as a service account (Service Account User, Token Creator) and so holds its
+  roles;
+- trust from GitHub workflows to the project (workload identity);
+- secrets and SSH keys in VM metadata;
+- who can invoke Cloud Run services and Cloud Functions;
+- access granted to anyone on resources other than buckets, projects, folders and
+  organizations (BigQuery datasets, disk images and snapshots, secrets and the rest);
+- Kubernetes (GKE) cluster settings;
+- API keys and their restrictions;
+- who can manage billing.
+
+**Data stores and backups.** The sub-item "Backups of cloud databases and declared backup
+buckets" holds `gcp.sql_backups_disabled` and `gcp.backup_bucket_unprotected`. Always under
+"Not checked": "the data inside databases and buckets (scheck reads settings, never
+contents)" and "whether a backup restores". "Declared, not verified" has three outcomes for a
+`data.backups[].resource`: verified to exist (the bucket is in a complete bucket list of its
+project), outside scope, or not found (not in a complete list).
+
+**Logging and incident readiness.** The sub-item "Cloud audit log configuration" holds the
+three `gcp.audit_*` rules. Not judged: "whether anyone is alerted on what the logs show"
+and "how long logs are kept".
+
+**Lines that always print** under "Not checked":
+
+- "Virtual machines' contents were not read unless the VM is also a host you listed."
+- "Projects outside your roots were not read."
+- for a project root with a parent: "Roles and audit settings granted on the folder or
+  organization above <project> were not read; someone may hold Owner there."
+
+**Context note C4 `context_backups`** ([engagement.md](engagement.md), "Context notes") is
+a note, not a finding: "`data.backups[i]` names bucket X in <project>, and the bucket list
+for <project> has no such bucket" (only on a complete list); and "Your backups are in the
+same project as the database they back up; one compromised Owner can delete both" (only
+when the declared bucket's project also holds a Cloud SQL instance).
+
+**Organization root against project root:**
+
+| | Project root | Organization root |
+|---|---|---|
+| Population | one project | the projects of the hierarchy walk |
+| Inherited bindings and audit configuration | `inherited_policy_not_read` when there is a parent | read through the organization's and the folders' `getIamPolicy` |
+| Hierarchical firewall policies | gap | gap (not read in G1) |
+| Effective public access prevention | per project, with the optional role | the same |
+| Cap | none | none below 100 projects, tiers above ("Roots and binding") |
+
+An organization root also prints the count of projects read, excluded and not read, and
+the selection line when a cap cut the list.
+
+**Errors and coverage.** Each failure family in "Errors" is a reason on the sub-items it
+stops, never an empty result: a service not enabled, a permission missing, a scope or
+quota failure is worded with what the operator can do and what scheck does not do
+("enabling it is a change you make; scheck does not").
+
+## Client-facing wording
+
+- `allAuthenticatedUsers` is "anyone with any Google account", never "authenticated users".
+- Never "the database is reachable" without the excerpt's facts.
+- A disproved firewall rule says which condition disproved it: "no instance behind it has
+  an external address".
+- A no-findings line never calls an unread level fine: "above the project" is named as
+  not read.
+- A key's age is a date and a count in dated words, against the key read's time ("Time" in
+  [engagement.md](engagement.md#severity-in-context)).
+- A binding that has no effect (public access prevention enforced) says so and says to
+  remove it.
+- The credential note says what scheck sent and what it did not test; it never says
+  "read-only" ("The credential check").
+
+## Verification
+
+Fake provider servers (`httptest`) test every rule's three outcomes (fires, disproved,
+abstains); each absent-versus-false field of the recognized-absence table; pages,
+empty pages with cursors and the page cap (a population cut never disproves);
+aggregated lists with warnings and `unreachables`; each error of "Errors", including
+`SERVICE_DISABLED` by consumer, an unrecognized 403 and a Compute 403 rate limit; and the
+condition reader (expiry only). Gate tests prove that a project outside the
+organization's set, a bucket or service account not in its list, and a caller-supplied
+body or project are refused and never sent; that an excluded project is never
+contacted (the fake counts requests per project); that the registry rejects a `POST` op
+outside the two classes; that no write method exists on the declared list; that the
+quota-project header is never set to a project outside the roots; and that the 401 path
+clears binding.
+
+Seeded secrets are asserted absent from the report, the audit log and the persisted run,
+and their markers present where the field is kept (a canary in an exclusion filter or a
+condition expression). A canary in a field the projection drops (an instance's startup
+script) is asserted absent with no marker: it never reached redaction. The `"gcp"`
+provider's host list is pinned, and `scripts/depcheck.sh` holds the collector to the
+rules of collectors (no network or process package of its own).
+
+`make live` gains a collector test that reads a test project (and, if the maintainer has
+one, an organization). It is written in step 5 and run only by the maintainer: the
+implementer never runs `make live`. It carries the list below.
+
+*To verify in the live test* (each is unconfirmed; none is stated above as fact):
+
+- whether `cloud-platform.read-only` is accepted by each API;
+- which APIs need `x-goog-user-project` for a user credential, and which consumer
+  `SERVICE_DISABLED` names for each credential kind;
+- that Security Reviewer plus Browser grant every declared read, and whether
+  `resourcemanager.organizations.get` is in Browser;
+- which role grants `orgpolicy.policies.get` (`roles/orgpolicy.policyViewer` is the
+  candidate), and what an effective policy with no `rules` means;
+- whether `projection=full` on the bucket list needs `storage.buckets.get`, and whether
+  the bucket carries `objectRetention`;
+- the aggregated Compute lists' map keys, the warning code of an empty scope, the shape of
+  `unreachables` for forwarding rules, and the permission each requires;
+- the page-size maximum of the project, folder and sink lists;
+- the most permissions one `testIamPermissions` accepts, and whether its answer accounts
+  for deny policies and conditions;
+- which fields are omitted when false (`ipv4Enabled`, `disabled`, `backupConfiguration`,
+  `sslMode`), for the recognized-absence table;
+- that `projects/{p}/exclusions` adds nothing to the `_Default` sink's exclusions;
+- whether a 403 with no `ErrorInfo` occurs, and whether rate-limit headers exist.
+
+No SEED or RANK work runs in an implementation session or its subagents. G1 has no seal
+before its first commit (decided 2026-12-08), so no blind development measurement of it
+exists; the lab's GCP catalog ([lab.md](lab.md), "GCP project") is public, and recall on
+it is measured when the GCP part is sealed, after G1 and not as a gate before v1.0.0
+([ROADMAP.md](../ROADMAP.md), "G7"). A test never claims release acceptance.
+
+## Open decisions
+
+Decided on 2026-12-08 and written into the sections above: the credential file and quota
+project, the credential check, reason codes, limits, resume, the two public-binding ids,
+the role table, running-only firewall matches, subjects and impact sentences, the
+`data.matters_most` moves, the kept fields and the intake rules. What is still open:
+
+| # | Decision | Options | Who |
+|---|---|---|---|
+| 7 | Where the shared port tables live | a leaf data package; a copy with an equality test; separate tables | the implementer with `modularity`, at step 3 |
+| 16 | Whether G2 adopts Cloud Asset Inventory for addresses, load balancers and Cloud Run | G2's own decision | maintainer, at G2 |
+| 20 | The key that holds Q3's "do not know" answer, and the ids of new fixed not-judged items and of the new reason codes | [engagement.md](engagement.md), "Intake"; `fixed.go`; the report's reason table | maintainer, at step 5 and step 1 |
+| 22 | The organization root's bind read: whether `resourcemanager.organizations.get` is the read and whether Browser holds it | to verify in the live test | maintainer |
+| 25 | The request budget that bounds a run, and the names `unavailable:token_scope` and `unavailable:forbidden_unrecognized` | fixed with the limits in step 1 | maintainer |
+
+Items marked *unconfirmed* or "to verify in the live test" in the text, and the list under
+"Verification", are open the same way until `make live` is run by the maintainer.
+
+## Provider references
+
+Checked on 2026-12-08. Google moved its documents from `cloud.google.com` to
+`docs.cloud.google.com`; the addresses below use the new host. "Discovery document"
+means the service's `$discovery` REST description, which is where a field, a method's
+scopes and a paging parameter are stated.
+
+1. [Resource Manager `projects.get`](https://docs.cloud.google.com/resource-manager/reference/rest/v3/projects/get)
+2. [`projects.list`](https://docs.cloud.google.com/resource-manager/reference/rest/v3/projects/list)
+3. [`projects.getIamPolicy`](https://docs.cloud.google.com/resource-manager/reference/rest/v3/projects/getIamPolicy)
+4. [`organizations.getIamPolicy`](https://docs.cloud.google.com/resource-manager/reference/rest/v3/organizations/getIamPolicy)
+5. [`folders.list`](https://docs.cloud.google.com/resource-manager/reference/rest/v3/folders/list)
+6. [`projects.testIamPermissions`](https://docs.cloud.google.com/resource-manager/reference/rest/v3/projects/testIamPermissions)
+7. Discovery document of Resource Manager v3 (`https://cloudresourcemanager.googleapis.com/$discovery/rest?version=v3`): project, folder and organization fields, `getIamPolicy` on folders, the policy and audit configuration schema, and the policy version rule ("Requests for policies with any conditional role bindings must specify version 3")
+8. Discovery document of IAM v1 (`https://iam.googleapis.com/$discovery/rest?version=v1`): service accounts, keys, their fields and paging; `privateKeyData` only in create responses
+9. Discovery document of Compute v1 (`https://www.googleapis.com/discovery/v1/apis/compute/v1/rest`): firewalls, aggregated instances and forwarding rules, their fields, paging and scopes
+10. Discovery document of Cloud SQL Admin v1 (`https://sqladmin.googleapis.com/$discovery/rest?version=v1`): instance fields, `sslMode` over `requireSsl`, scopes
+11. [Cloud Storage `buckets.list`](https://docs.cloud.google.com/storage/docs/json_api/v1/buckets/list) and the Storage discovery document (`https://storage.googleapis.com/$discovery/rest?version=v1`)
+12. [Cloud Storage `buckets.getIamPolicy`](https://docs.cloud.google.com/storage/docs/json_api/v1/buckets/getIamPolicy)
+13. [Cloud Storage access control with IAM](https://docs.cloud.google.com/storage/docs/access-control/iam): bucket ACLs in sync with legacy roles; object ACLs outside the IAM hierarchy
+14. [Uniform bucket-level access](https://docs.cloud.google.com/storage/docs/uniform-bucket-level-access)
+15. [Public access prevention](https://docs.cloud.google.com/storage/docs/public-access-prevention)
+16. [Organization Policy `getEffectivePolicy`](https://docs.cloud.google.com/resource-manager/docs/reference/orgpolicy/rest/v2/projects.policies/getEffectivePolicy)
+17. Discovery document of Organization Policy v2 (`https://orgpolicy.googleapis.com/$discovery/rest?version=v2`)
+18. Discovery document of Cloud Logging v2 (`https://logging.googleapis.com/$discovery/rest?version=v2`): sinks, exclusions
+19. [Routing and storage overview](https://docs.cloud.google.com/logging/docs/routing/overview): `_Required` and `_Default`
+20. [OAuth 2.0 scopes for Google APIs](https://developers.google.com/identity/protocols/oauth2/scopes)
+21. [Set the quota project](https://docs.cloud.google.com/docs/quotas/set-quota-project), [quota project](https://docs.cloud.google.com/docs/quotas/quota-project) and [troubleshoot ADC](https://docs.cloud.google.com/docs/authentication/troubleshoot-adc)
+22. [`error_reason.proto`](https://github.com/googleapis/googleapis/blob/master/google/api/error_reason.proto) (Google-owned): `SERVICE_DISABLED`, `IAM_PERMISSION_DENIED`, `ACCESS_TOKEN_SCOPE_INSUFFICIENT`, `USER_PROJECT_DENIED`, `RATE_LIMIT_EXCEEDED`
+23. [AIP-193, errors](https://google.aip.dev/193)
+24. [Cloud Storage status and error codes](https://docs.cloud.google.com/storage/docs/json_api/v1/status-codes)
+25. [Compute API quota](https://docs.cloud.google.com/compute/api-quota): rate limit as 403 `rateLimitExceeded`
+26. [IAM roles: Security Reviewer](https://docs.cloud.google.com/iam/docs/roles-permissions/iam)
+27. [Browser role](https://docs.cloud.google.com/iam/docs/roles-permissions/browser)
+28. [Resource Manager roles](https://docs.cloud.google.com/iam/docs/roles-permissions/resourcemanager): which roles hold `resourcemanager.projects.get`
+29. [Testing permissions](https://docs.cloud.google.com/iam/docs/testing-permissions): no role is required
+30. [OAuth 2.0 for service accounts](https://developers.google.com/identity/protocols/oauth2/service-account)
+31. [Service Health troubleshooting](https://docs.cloud.google.com/service-health/docs/troubleshooting): `SERVICE_DISABLED` metadata
+32. [Cloud Asset Inventory asset types](https://docs.cloud.google.com/asset-inventory/docs/asset-types): IAM policy data "can be delayed by approximately 36 hours"
+33. [Cloud Asset Inventory access control](https://docs.cloud.google.com/asset-inventory/docs/access-control)

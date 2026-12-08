@@ -357,14 +357,16 @@ version-disclosure and secret rules judge every name read
 
 *Observe* only: a declared list of read API calls per provider, using credentials from
 the environment or the provider's own CLI login, never from the engagement file. Use a
-read-only role (for GCP, Security Reviewer and Cloud Asset Viewer; for Google Workspace,
+read-only role (for GCP, Security Reviewer and Browser; for Google Workspace,
 read-only Admin SDK scopes); if the credentials allow
 more, scheck still calls only its read list. GitHub reports recognized beyond-read
 OAuth scopes as an unranked assessment-credential warning, never a posture finding
 ([github-collector.md](github-collector.md#principal-and-resume)). E6 Workspace
 reporting uses the same unranked warning for supported observed grant evidence
 ([workspace-collector.md](workspace-collector.md#credential-files-and-profiles)). GCP
-retains its planned broader-grant finding policy. This is how data stores are judged from the control plane: whether a
+will report a credential that can write the same way (0.0.3 G1), as an unranked `gcp_credential_warning`
+observed with `testIamPermissions` (decided 2026-12-08;
+[gcp-collector.md](gcp-collector.md#the-credential-check)). This is how data stores are judged from the control plane: whether a
 database is publicly accessible, what its VPC firewall rules and authorized networks
 allow, where its backups live.
 
@@ -1012,11 +1014,16 @@ The report prints what left the machine as one fixed block (`report.md`, "The re
 **Methods.** Only `GET` and `HEAD`. The one exception is a `POST` to a declared token
 endpoint (`oauth2.googleapis.com/token`), op class `credential_exchange`. The
 credential source builds its body, its response never enters the evidence path, and it
-is audited with its status only. There is no GraphQL in 0.0.2. From 0.0.3 a read-only
-`POST` (GCP `testIamPermissions`) is a reviewed registry entry with a literal body
-template and a cited provider document, and the invariants test enforces it. E6
-credential exchanges are private gate requests; a collector cannot submit a token
-body or directly sequence the exchange.
+is audited with its status only. There is no GraphQL in 0.0.2. From 0.0.3 G1 (decided
+2026-12-08, planned) the gate admits exactly two classes of read-only `POST` for GCP, each a
+reviewed registry entry with a literal body template and a cited provider document:
+`getIamPolicy` on a project, folder or organization, with the literal body
+`{"options":{"requestedPolicyVersion":3}}`, and `testIamPermissions` on a project (and, to
+verify in the live test, an organization), with a literal, versioned list of permissions
+([gcp-collector.md](gcp-collector.md#boundary)). The invariants test rejects a `POST`
+op outside the two classes, a body that is not a registry literal and a class without a
+citation. No caller supplies a body. E6 credential exchanges are private gate requests; a
+collector cannot submit a token body or directly sequence the exchange.
 
 **How credentials attach.** The gate attaches a credential by the op's binding, after
 admission; a collector never holds one. A request to a web asset never carries an
@@ -1025,6 +1032,11 @@ surface's own token, minted with exactly its one scope by its own audited exchan
 never the baseline token (a per-mailbox surface, one token per admitted mailbox, acting
 as that account and admitted from current inventory before each exchange); the gate
 refuses it when the profile does not select the surface ([workspace-collector.md](workspace-collector.md#credential-files-and-profiles)).
+From 0.0.3 G1 (planned, not built) a GCP op takes the token of the same credential file, minted with the one scope
+`https://www.googleapis.com/auth/cloud-platform` (the APIs it reads do not all document a
+read-only scope, so read-only is enforced by the declared list and the roles granted), and,
+when the engagement file sets `assets.<cloud root>.quota_project` (an in-scope project), an
+`x-goog-user-project` header; the credential file's own quota project is never used ([gcp-collector.md](gcp-collector.md#credentials)).
 
 **Where credentials come from:**
 
@@ -1035,6 +1047,10 @@ refuses it when the profile does not select the surface ([workspace-collector.md
   ADC. Directory reads, the optional OAuth grant read and the optional Gmail forwarding
   read (a service account only, one token per admitted mailbox) are built
   ([workspace-collector.md](workspace-collector.md#credential-files-and-profiles)).
+- **GCP (0.0.3 G1, planned):** the same application default credentials file or service-account JSON,
+  restricted to `authorized_user` and `service_account`, through the loader Workspace
+  shares. No Cloud Asset role is read or recommended: G1 does not use Cloud Asset
+  Inventory ([gcp-collector.md](gcp-collector.md#credentials)).
 - **Never a fragment of a token.** A value shorter than 20 characters is refused as
   `no_credentials`: no GitHub token is that short, and redacting it by value would
   mangle every response.
@@ -1055,8 +1071,11 @@ or unusable permission evidence never establishes read-only access. The exact
 interpretation and remediation are in
 [github-collector.md](github-collector.md#principal-and-resume). Workspace and GCP
 are distinct: E6 uses an unranked observed-grant warning under
-[workspace-collector.md](workspace-collector.md#credential-files-and-profiles); GCP
-retains its planned broader-grant finding policy. Most small teams will use the token they
+[workspace-collector.md](workspace-collector.md#credential-files-and-profiles); GCP will use an
+unranked warning too (`gcp_credential_warning`, decided 2026-12-08, 0.0.3 G1): one
+`testIamPermissions` call with a literal, versioned list of write permissions, whose
+outcome is a run note and never a finding, and a failed call is `unknown`, never "read-only"
+([gcp-collector.md](gcp-collector.md#the-credential-check)). Most small teams will use the token they
 already have: refusing it ends the engagement, while reporting it gives the operator
 an action.
 
