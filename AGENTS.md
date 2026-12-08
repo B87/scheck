@@ -269,6 +269,12 @@ repository. Prefer JSON, read `refused`, `incomplete`, `exit` and `coverage` bef
 findings, and never treat exit 0 as a security verdict. Update it in the same commit as
 any change to the report, the exit codes or the command surface.
 
+For an authorized app assessment combining the CLI with external browser tests, use
+[.agents/skills/vibe-app-security-check/SKILL.md](.agents/skills/vibe-app-security-check/SKILL.md).
+It produces a separate companion assessment for consultant review. Browser evidence
+is not scheck gate evidence; the skill neither changes the CLI's read-only contract
+nor depends on the proposed web-agent support features.
+
 For keeping the runtime advisory table (`internal/advisory`, G8) current, use the
 `advisory-refresh` skill at [.agents/skills/advisory-refresh/SKILL.md](.agents/skills/advisory-refresh/SKILL.md):
 it searches the primary sources for a new PHP or Node.js disclosure, adds verified rows,

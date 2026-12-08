@@ -1,0 +1,14 @@
+# Starter for a single authorized app. Replace the example URL and operator.
+# This is the scheck input; assessment.yaml is a separate companion record.
+# Validate with --stop-after intake before any collection.
+schema: 1
+engagement:
+  name: app-security-pilot
+  operator: yourname
+  timezone: UTC
+  trigger: routine
+roots:
+  - url: https://app.example.test/
+defaults:
+  probe: "off"
+  scan: "off"

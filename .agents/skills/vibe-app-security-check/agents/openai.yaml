@@ -1,0 +1,4 @@
+interface:
+  display_name: "Vibe App Security Check"
+  short_description: "Review app security with scheck and browser evidence"
+  default_prompt: "Use $vibe-app-security-check to assess my authorized test app with scheck and scoped browser tests, then prepare findings for my review."
