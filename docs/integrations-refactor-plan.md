@@ -136,6 +136,7 @@ issued sequentially was not verified.
 | CT9 | The quota project header on every request of an organization root |
 | CT10 | One report built from the engine's own run for each root kind (the `gcp-*` goldens use hand-made evidence) |
 | CT11 | Optional: an exit code through `cmd/scheck` and one `scheck diff` pair over GCP reports |
+| CT12 | The web collector's Recon sequence through the engine: `Collect`, then a provider fingerprint suspends an operator's confirmation, then enrichment's read of a confirmed path on that name is refused (`address_moved`) while the front-page allowance still holds. The scope narrowing and the suspension list are unit-tested today; their order in Recon is not. It lands before Slice 2 fixes the `Narrower` of the contract |
 
 Workspace, GitHub and web have engine-level drivers in the gate package; the same audit
 of trace order and stage documents runs before each of them moves (Slice 5).
@@ -175,6 +176,11 @@ engagement engine.
 2. Replace GCP branches in stage dispatch and `judge.go` with registry dispatch.
 3. Preserve the Workspace → GCP → GitHub Check order through explicit scheduling
    information; credential lifetime must not become an accidental ordering change.
+   The schedule is declared in `internal/integrations/builtin`, validated against the
+   registry and injected; the engine runs it without provider ids
+   (`docs/spec/integrations.md`, D3). Roots reach Plan, Check and Analyze as an ordered
+   slice, and the registry checks that snapshots are data only and that a stage's
+   reader is closed when the stage ends ("The offline stages").
    Before fixing the contract, check it against Workspace's lifecycle as well
    (Slice 0's sketch): an interface shaped by one collector is the risk this slice
    carries.

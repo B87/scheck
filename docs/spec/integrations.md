@@ -17,7 +17,16 @@ It decides nothing about what a collector reads, refuses, redacts or how severe 
 is. It moves code, not behaviour. **Open decisions D1 to D8 are drawn at their recommended
 values throughout** (the sketch, the tables and "What stays in the engine"); none is
 decided, and each is listed under "Open decisions". The plan's "Characterization tests"
-section defines the ids CT1 to CT11 used below.
+section defines the ids CT1 to CT12 used below.
+
+Revised the same day after a review of the first sketch, which found five faults: the
+web collector narrows scope in the middle of Recon, which a returned outcome would apply
+too late; maps of roots lost the order Check reads them in, and declarations were said to
+be per root while three operations take every root; the claim that Plan and Analyze
+*cannot* hold a reader was not true of the types; one declarations struct would grow into
+the resolved engagement again; and order lists held by the engine would keep provider ids
+in it. Each is answered below, in the sketch, in "Declarations", in "The offline stages",
+in D3 and in the risks.
 
 ## Purpose and vocabulary
 
@@ -60,30 +69,45 @@ returns a session with `Recon`, `Plan`, `Check` and `Analyze` reads naturally fo
 fails the others. The web collector judges every root over the others' evidence, GitHub's
 follow-up table orders its pairs across all repository roots, the probe prompt is one for
 all sites, and the people stanza spans tenants, so cross-root logic would stay in the
-engine and know each provider's evidence. A session that was handed a reader in `Recon`
-can also keep it in a field, so "Plan and Analyze retain no reader" would be a convention
-and not a property of the types.
+engine and know each provider's evidence. A session is also built to keep state across
+stages, so keeping the reader it was handed in `Recon` is its natural shape.
 
 **Picked: stateless operations over typed snapshots (Sketch A).** Recon runs per root, in
-file order. Plan, Check and Analyze run once per integration over all its roots. Plan and
-Analyze take no reader, so they cannot send. Type erasure happens at one place, the
-registry's `Erase`.
+file order. Plan, Check and Analyze run once per integration over all its roots, which they
+receive as an **ordered slice**, in the order Recon read them; a map is used only for
+lookup, never to iterate, so request order cannot depend on Go's map order. Plan and
+Analyze are passed no reader. The signatures alone do not stop an implementation from
+keeping one, so "The offline stages" below states the rule and the two checks that hold
+it. Type erasure happens at one place, the registry's `Erase`.
 
 ```go
 package integration // imports internal/finding and internal/engagement/gate; never engagement/report
 
 type ID string // the wire key: "gcp", "workspace", "github", "web"
 
+// One root as the later stages see it, in Recon's order.
+type Root[E, P any] struct {
+	Asset    Asset    // the root
+	Decl     RootDecl // the declarations that bear on this root ("Declarations")
+	Evidence E        // what Recon read; after Check, joined with what Check read
+	Plan     P        // zero before Plan
+}
+
 type Lifecycle[E, P any] interface {
 	ID() ID
 	Label() string       // "GCP"
 	Ops() []gate.Op      // the declared operations; the gate still admits each request
 	Route(a Asset) Route // a root it reads, or a child read together with a root
-	Recon(ctx, r Reader, root Asset, d Declarations, earlier map[string]E) (E, Outcomes)
-	Plan(ev map[string]E, d Declarations, s ScopeView) PlanOut[P] // no reader
-	Check(ctx, r Reader, ev map[string]E, p map[string]P, d Declarations, a Answers) CheckOut[E]
-	Analyze(ev map[string]E, d Declarations) Analysis // no reader
+	Recon(ctx, r Reader, n Narrower, root Asset, d RootDecl, g Engagement, s ScopeView, earlier []Root[E, P]) (E, Outcomes)
+	Plan(roots []Root[E, P], g Engagement, s ScopeView) PlanOut[P]          // no reader
+	Check(ctx, r Reader, roots []Root[E, P], g Engagement, a Answers) CheckOut[E]
+	Analyze(roots []Root[E, P], g Engagement, s ScopeView) Analysis          // no reader
 }
+
+// Narrowing only: the call returns once the live scope and the persisted
+// confirmations are narrowed, so every later request of the same Recon is
+// admitted against the narrowed scope. Nothing in the contract can widen scope.
+type Narrower interface{ Suspend(names []string) }
 
 func Erase[E, P any](l Lifecycle[E, P]) Entry // the only place E and P become any
 ```
@@ -92,21 +116,58 @@ Supporting types, each present because a collector as built needs it:
 
 | Type | Carries | Needed by |
 |---|---|---|
-| `Reader` | the gate's faces an integration may call: `Send`, `ReadRecords`, `FollowTarget`, `ReadMirror`; `*gate.Gate` satisfies it and each integration narrows it to what it uses | all four; DNS reads: web; mirror: GitHub (replaces the type assertion that opens the mirror) |
+| `Reader` | the gate's faces an integration may call: `Send`, `ReadRecords`, `FollowTarget`, `ReadMirror`; the engine hands Recon and Check a reader valid for that stage only ("The offline stages"), and each integration narrows it to what it uses | all four; DNS reads: web; mirror: GitHub (replaces the type assertion that opens the mirror) |
+| `Root` | one root's asset, declarations, evidence and plan; the later stages take a slice of them in Recon's order | all four; order: GCP's Check reads its roots in Plan's order, with each root's own context |
+| `Narrower` | a synchronous, narrowing-only scope change during Recon; the engine applies it to the live scope and to the persisted confirmations, the gate keeps enforcing | web: a provider fingerprint suspends an operator's confirmation between `Collect` and enrichment, so enrichment never reads under a suspended confirmation |
 | `Outcomes` | an outcome per asset, the root and its declared children; stderr credential warnings; a tracked principal | GCP (declared projects under an organization), GitHub (principal, children), web (children), warnings: GCP, Workspace, GitHub |
-| `PlanOut` | the selection written to `plan.json`; preview lines for `--stop-after plan`; not-judged lines; approval requests | selection: GitHub, Workspace, GCP; preview: GitHub, Workspace, web probes; approvals: web probes only |
+| `PlanOut` | the selection written to `plan.json`, one per root in the roots' order; preview lines for `--stop-after plan`; not-judged lines; approval requests | selection: GitHub, Workspace, GCP; preview: GitHub, Workspace, web probes; approvals: web probes only |
 | `Answers` | whether a terminal answered and which approvals were given; the engine asks and records the approval in scope | web probes only |
-| `CheckOut` | evidence joined in memory for Analyze; the `check.json` payload per root; outcomes; follow-up records | all; follow-ups: GitHub, if its table moves (D4) |
+| `CheckOut` | evidence joined in memory for Analyze and the `check.json` payload, both per root in the roots' order; outcomes; follow-up records | all; follow-ups: GitHub, if its table moves (D4) |
 | `Analysis` | raw `finding.Judgment`s per root, per-asset report inputs, typed cross-source facts, people observations, a rules-version fragment | all four; fragment: web and GitHub |
 | `AssetReport` | coverage plans, kind selections, notes, principal, inventory and population completeness, redaction hits, extra request ids, reason sentences (slice 4) | GCP and Workspace use coverage plans; GitHub uses selections and extra requests |
-| `Declarations` | a value struct the engine fills from the resolved engagement for one root, holding only fields a real view reads today | all; each integration converts it to its own context |
-| `ScopeView` | the scope's names, resolver doubt, per-site probe mode, evidence and framework, built by the engine from `scope.json` | web only; no integration sees `scope` |
+| `RootDecl`, `Engagement` | the declarations, by domain, for one root and for the whole engagement ("Declarations") | all; each integration interprets them into its own context |
+| `ScopeView` | what Scope observed: the names, resolver doubt, per-site probe mode, evidence and framework, built by the engine from `scope.json` | web, in Recon (suspensions are judged over Scope's names), Plan (probes) and Analyze (the rules judge Scope's lookups); no integration sees `scope` |
 
-`Declarations` grows only when an integration's view reads a field. If it starts to mirror
-the resolved engagement, the contract has failed (risk 2).
+### Declarations
+
+The engine validates and resolves the engagement file and hands an integration typed,
+read-only declarations grouped by **domain**, the sections the file already has. Each
+domain has one owner of its scope:
+
+| Domain | Scope | Holds (as the file declares it) |
+|---|---|---|
+| Identity | engagement (`Engagement`) | `people` with each identifier under its own field, kind, `left`, `used_by`; the zone |
+| Data | engagement | `data.matters_most`, `secrets.production`, `data.backups` with the parsed resource |
+| Intent | engagement | `intent.exposed_on_purpose`, `intent.not_exposed`, mail senders, `no_mail`; the vantage |
+| Asset context | root (`RootDecl`) | the root's own declared fields and its declared children (`deploys_to`, `public`, `checkout`, `quota_project`, children under an organization) |
+| Access | root | `access.admins`, MFA and sign-in for this root and for its declared children |
+| Authorization | root | the spans of `authorization.mailboxes` that bear on this root; the gate still decides what is current (D6) |
+
+A domain gains a field when the engagement file gains one in that section: a schema
+change, reviewed as one, never a field added because an integration would like it. What a
+declaration *means* for a provider (a `google` address against an IAM member, a mailbox
+span against a tenant) is the integration's interpretation, inside the integration.
+There is no untyped extension map and no `any` in a domain.
 
 Outcomes are results: unavailable, refused and incomplete are values, as they are in the
 collectors today, never errors that the engine must special-case.
+
+### The offline stages
+
+Plan and Analyze send nothing and hold nothing that can send. That is a rule, not a
+property of the signatures (a value implementing `Lifecycle` could keep a reader on its
+receiver, and an `E` or `P` could carry one), and two checks hold it:
+
+- **Data-only snapshots and stateless lifecycles.** `E`, `P` and the registered lifecycle
+  value hold data only: no function, channel or interface field, and no gate type but the
+  plain data types the gate exports. The registry's validation checks each registered
+  integration's `E`, `P` and lifecycle value by reflection before any target contact, and
+  fails by name.
+- **A reader valid for one stage.** The engine gives Recon and Check a reader it closes
+  when that stage ends. A request through a closed reader is refused before it reaches the
+  gate's queue, and a test sends through a reader kept past its stage to prove it.
+
+The gate keeps every enforcement it has; the stage-scoped reader can only refuse.
 
 ## Fit per provider
 
@@ -156,10 +217,10 @@ contract must carry. "Stays" means the engine or the gate keeps it.
 
 | Operation | Fits | Needs | Stays |
 |---|---|---|---|
-| Recon | `Collect`, then enrichment | earlier evidence of other roots; outcomes whose suspensions only narrow scope; the DNS and follow-up faces of the reader | discovery in Scope, the resolver check, the per-site plans |
+| Recon | `Collect`, then enrichment | earlier roots' evidence; `ScopeView`; the `Narrower`, called between `Collect` and enrichment, as `suspendConfirmations` is today (CT12); the DNS and follow-up faces of the reader | discovery in Scope, the resolver check, the per-site plans; applying a suspension to the live scope and the persisted confirmations |
 | Plan | `SelectProbes` | approval requests, preview lines, `ScopeView` | the probe predicate is the scope's |
 | Check | `CollectProbes` | `Answers`; the engine prompts and records the approval | the approval write into scope is the engine's, never an integration's |
-| Analyze | `Judge` over all roots at once | a rules fragment; the web shortfalls become outcomes and notes | |
+| Analyze | `Judge` over all roots at once | `ScopeView`; a rules fragment; the web shortfalls become outcomes and notes | |
 | Declarations | | | the `framework` question, `intent.not_exposed`, the `mail.*` keys |
 | Notes | site and mail notes | vantage and resolver notes need `ScopeView` | |
 | Report | | web limits, the framework-skipped line | not a `CoveragePlan` (slice 5) |
@@ -227,10 +288,14 @@ acceptance test").
   shortfall. One engine function preserves the behaviour.
 - **Severity grading, acceptances, exit precedence and coverage marking.** Severity
   imports no integration.
-- **Fixed orderings as engine data (D3):** Recon per asset in file order; Check in the order
-  Workspace, GCP, GitHub (follow-ups included), web probes; the `RulesVersion` fragments;
-  the not-judged slots. Three different orders exist, so insertion order of the registry
-  cannot be all of them (D3).
+- **Running a schedule it does not write (D3).** Recon runs per asset in file order, which
+  is the engagement file's, not a provider's. The provider orders (Check, the
+  `RulesVersion` fragments, the not-judged slots) are a schedule that
+  `internal/integrations/builtin` declares and the engine executes without naming a
+  provider.
+- **The stage steps that belong to no provider:** asking the operator to approve what an
+  integration's `PlanOut` requests, recording the approval in scope, and closing each
+  stage's reader.
 - **Gate configuration** (quota projects, mailbox approvals, DNS and web inputs), the probe
   prompt and the scope approval, the network traces read from the gate's entries.
 - **Provider locators, the schema, validation and the interview**, in this milestone if D1
@@ -254,7 +319,8 @@ review item, never regenerated past (AGENTS.md, "Conventions").
 | A declared project outside the organization | semantic asserts | nothing is sent for it (CT7) |
 | No GCP call outside the declared list; no write; credentials in no output | the gate's op invariants and POST registry tests; seeded-secret absence tests | |
 | `runner.Run` and `gate.Send` as the only execution boundaries; scope, exclusions, windows, budgets, redaction and audit in the gate and policy | the gate's tests; `scripts/depcheck.sh` | the dependency rules for `internal/integration` and `internal/integrations/...` (Slice 1 extends `depcheck.sh` in the same commit as the move) |
-| Plan and Analyze hold no reader | not pinned by a test | made structural by the contract's signatures (Slice 2) |
+| Plan and Analyze hold no reader | not pinned by a test | the registry's data-only check and the closed-reader test ("The offline stages", Slice 2) |
+| Web enrichment never reads under a confirmation a fingerprint suspended in the same Recon | the scope narrowing and the suspension list, each in unit tests | the order through the engine: `Collect`, the suspension, then enrichment refused for the suspended name (CT12, before Slice 2 fixes `Narrower`) |
 | Wire names retained (`collector`, `gcp`, stage-document keys) | the engine tests and goldens that read them | |
 | Evidence distinct from judgments: Recon and Check collect, Analyze judges (stage documents hold no verdict) | not pinned by a test of its own | CT3 would pin the shape |
 | Strict report reading, comparison semantics | `ReadJSON` refusals; the comparison goldens | |
@@ -271,12 +337,12 @@ none blocks Slice 0.
 
 | Id | Question | Recommendation |
 |---|---|---|
-| D1 | Who owns provider locators, the schema and the interview? | Non-goal for milestone 1. Keep them in the engine, but make the SaaS and cloud locator parsing and the tenant identifier one engine-owned table, so a new provider adds one row, reviewed as a scope change, because locators feed the scope's subject, a security boundary. The plan's acceptance test then lists that table beside "its integration, the gate and the specs". |
+| D1 | Who owns provider locators, the schema and the interview? | Non-goal for milestone 1. Keep them in the engine, but make the SaaS and cloud locator parsing and the tenant identifier one engine-owned table, so a new provider adds one row, reviewed as a scope change, because locators feed the scope's subject, a security boundary. The plan's acceptance test then lists that table beside "its integration, the gate and the specs". Parsing stays central; interpreting a declaration is the integration's ("Declarations"). |
 | D2 | What does "integrations do not import `internal/engagement`" mean? | The root package and `report`, `severity`, `rules`. Allowed: `engagement/gate`, `policy`, `finding`, `ports`, `advisory`, `integration`. `integration` imports no `report`; the engine converts `AssetReport` to the report's input, keeping the comparison's dependency graph free of the gate. |
-| D3 | Ordering | The engine holds explicit lists (Check order, fragment order, not-judged slots), not registry insertion order. The plan (Slice 2, step 3) says "explicit scheduling information"; the two agree if that information is the engine's data. |
+| D3 | Ordering | `internal/integrations/builtin` declares the schedule beside the registry: the Check order, the order of the `RulesVersion` fragments and the order of the not-judged lines, three lists because the three differ today, each entry with its reason (GCP checks before GitHub because its token lives about an hour from Recon; web probes last, after the approvals). The registry's validation fails before any target contact unless each list names every registered integration that has that step exactly once, and no other. The engine receives the schedule and executes it without a provider id, so adding an integration edits `builtin` and not the engine. This is the plan's "explicit scheduling information" (Slice 2, step 3). |
 | D4 | Do the follow-up table and F1 move into GitHub's Check? | Yes: the row type and its invariant test move, and the engine writes the `follow_ups` of `check.json` from the integration's records. Request order is kept because GitHub runs last before probes. The alternative keeps the table central for a future cross-source row; none exists today. |
 | D5 | Where do C4 and other single-source context notes live? | In GCP, as context notes (they read only GCP evidence and declarations). C1 to C3 stay central. |
-| D6 | What is a mailbox approval's "current"? | The gate decides; `Declarations` carry spans only. Replacing the wall clock with the session clock is a behaviour change, so Slice 5 keeps the wall clock and records the leakage. |
+| D6 | What is a mailbox approval's "current"? | The gate decides; the authorization domain carries spans only. Replacing the wall clock with the session clock is a behaviour change, so Slice 5 keeps the wall clock and records the leakage. |
 | D7 | How wide is `Reader`? | One reader, the union of the gate's faces, narrowed per integration as the web collector's gate type already is. Fold the mirror's entry points into one audited `ReadMirror`, removing the type assertion that opens it. |
 | D8 | Which reason codes are shared? | Central: `api_disabled`, `credential_exchange`, `token_scope`, `tenant_binding`, `forbidden_unrecognized`, `quota_project` and the `insufficient_permission` family. Codes only one integration produces move with it. |
 
@@ -287,8 +353,9 @@ none blocks Slice 0.
    are slice 5). `Analysis` must keep selections, extra request ids and judgment placement
    even though GCP leaves them empty. Do not generalize the GitHub judgment partition or
    the `matters_most` organization cover: either changes a report.
-2. **`Declarations` becoming the resolved engagement again.** Add a field only when a view
-   reads it.
+2. **Declarations becoming the resolved engagement again.** The domains hold: a field
+   enters a domain only with a section of the engagement file, typed, and a provider's
+   reading of it stays in the provider.
 3. **Slice 3, snapshot versions without a reader.** Resume restores only `scope.json`; the
    recon, plan and check documents are rebuilt each session, and the run reads the
    manifest, `scope.json` and the request ledger. "Resume refuses an unknown version" has
@@ -308,8 +375,13 @@ none blocks Slice 0.
      into GCP's report inputs; all goldens byte-identical to 4a.
    - Open: the fallback table for reports of the earlier MINOR. 0.0.2 is unpublished, so
      dropping it is allowed, but `scheck diff` across that boundary would print raw codes.
-5. **Check-order regressions.** A registry built in the wrong order silently moves GCP
-   after GitHub. Slice 2 pins the order with a request-trace test.
+5. **Check-order regressions.** A schedule written in the wrong order silently moves GCP
+   after GitHub. The schedule's validation catches a missing or doubled entry, not a
+   wrong order, so Slice 2 also pins the order with a request-trace test.
+6. **Order lost inside an integration.** The roots are an ordered slice, but an
+   integration that iterates a map of its own (projects, repositories, names) changes the
+   request order just as well. The request-trace tests (CT1, CT2, CT12) catch it; each
+   slice runs them with `-count=20`.
 
 ## Assumptions for later slices
 

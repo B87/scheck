@@ -2669,7 +2669,7 @@ severity, question, wording or permission changes, and the wire names (`collecto
 | Slice | What |
 |---|---|
 | 0 | The baseline: starting commit `48736e7` (G1 steps 1 to 5), the compatibility checklist, the contract fitted on paper to the four collectors, Supabase and AWS. Done |
-| CT | Characterization tests on the old paths (CT1 to CT11 in the plan), before any move |
+| CT | Characterization tests on the old paths (CT1 to CT12 in the plan), before any move; CT12, the web collector's Recon sequence, at the latest before Slice 2 |
 | 1 | GCP moves to `internal/integrations/gcp`; `scripts/depcheck.sh` covers both paths |
 | 2 | `internal/integration` and the registry; GCP's lifecycle leaves the engine |
 | 3 | Concrete GCP types leave shared stage state; stage documents keep their shape |
