@@ -141,7 +141,7 @@ command, one file").
 |---|---|
 | Which assets first? | Google Workspace and GitHub (identity, secrets, CI/CD), the domain (email spoofability, takeover, TLS) and one host. Websites are read only at their declared entry points. |
 | Why not probes? | A probe needs first-party evidence, and in 0.0.2 the only evidence for a discovered site would be the operator's word. Probes arrive in 0.0.3 after the cloud inventory can vouch for an address. |
-| Why GCP and Google Workspace rather than AWS and Microsoft 365? | A market decision, stated as one: the authors' own environment is Google, so the live tests and the lab can exist. AWS has the larger share of small companies and is the next collector on the same shape, before Azure and Microsoft 365. |
+| Why GCP and Google Workspace rather than AWS and Microsoft 365? | A market decision, stated as one: the authors' own environment is Google, so the live tests and the lab can exist. AWS has the larger share of small companies and is the next cloud collector on the same shape, before Azure and Microsoft 365 (the order after GCP is Supabase, then AWS, from 2026-12-08: G9). |
 | Third-party tools? | None. DNS, TLS, headers, fingerprinting and both APIs need only the Go standard library. |
 | The host side? | The host collector's catalog, runner, policy and guarantees are unchanged in 0.0.2. It becomes the collector for `host:` assets in E1b and gains no check there; the deeper checks a small company needs from it are 0.0.3 G5. One exception, decided 2026-10-13 (owner): E9 adds `fw.iptables_backend` (`realpath -e /usr/sbin/iptables`) so that `db.listens_unfiltered` can tell an empty `nft` ruleset from no firewall. A second, decided 2026-10-15 (D3b): `net.listeners` on Linux is elevated. |
 | One command? | Yes. From E2, `scheck run` is the only assessment command. `scheck local` and `scheck ssh` were aliases of `scheck run --host` in 0.0.2, with a deprecation line on stderr, and are removed in 0.0.3 (done: they are unknown commands, exit 3). Two pipelines would mean two reports, two run histories and two places to declare a host, and only one of them would say what it did not assess. |
@@ -2653,6 +2653,50 @@ exposure finding (`spec/engagement.md`, "Severity in context") covers "a named r
 readable by anyone" (a public bucket), as the high anchor "a bucket readable by anyone,
 not declared public" assumes.
 
+### G9 — collectors become integrations
+
+**Status: Slice 0 done** (2026-12-08); Slices 1 to 6 not started. The plan is
+[integrations-refactor-plan.md](integrations-refactor-plan.md) and the design is
+[spec/integrations.md](spec/integrations.md) (design, not contract; each part becomes
+contract when its slice lands).
+
+**Delivers:** each network collector owns its collection, evidence, rules and coverage
+behind a small contract and an explicit registry, so that an ordinary provider change no
+longer edits stage dispatch, shared evidence types or the report. No check, rule,
+severity, question, wording or permission changes, and the wire names (`collector`,
+`gcp`) stay. The slices:
+
+| Slice | What |
+|---|---|
+| 0 | The baseline: starting commit `48736e7` (G1 steps 1 to 5), the compatibility checklist, the contract fitted on paper to the four collectors, Supabase and AWS. Done |
+| CT | Characterization tests on the old paths (CT1 to CT11 in the plan), before any move |
+| 1 | GCP moves to `internal/integrations/gcp`; `scripts/depcheck.sh` covers both paths |
+| 2 | `internal/integration` and the registry; GCP's lifecycle leaves the engine |
+| 3 | Concrete GCP types leave shared stage state; stage documents keep their shape |
+| 4 | The report takes an integration's inputs; 4a is a named format change (reason text in `report.json`, schema MINOR bump), 4b moves GCP's rows |
+| 5 | Workspace, then GitHub, then web, one pull request each |
+| 6 | A design checkpoint on provider code in the gate |
+
+Slices 0 to 4 are the first milestone.
+
+**Order, decided 2026-12-08 (maintainer):** the refactor's first milestone (Slices 0 to 4),
+then the Supabase collector, then AWS. Supabase's pull request is the acceptance test of
+the contract, and AWS is the provider that asks Slice 6's question. No other collector is
+built on the old shape before the milestone. G2 and G4 follow the refactor, because both
+build on the GCP collector and would otherwise be moved with it. G3 (probes) is built and
+moves with the web collector in Slice 5. Each new collector's checks are fixed with the
+`security-consultant` in its own roadmap entry.
+
+**Done when:** the plan's "First milestone and success criteria" hold for Slices 0 to 4,
+and each slice's own "Done when" there ([integrations-refactor-plan.md](integrations-refactor-plan.md)).
+Slices 5 and 6 close the rest.
+
+**Open** (the maintainer decides; `spec/integrations.md`, "Open decisions"): who owns
+provider locators and the interview (D1, which also decides whether Supabase's pull request
+touches the engine's locator table), the import rule (D2), ordering (D3), the follow-up
+table (D4), where C4 lives (D5), mailbox "current" (D6), the reader's width (D7), shared
+reason codes (D8), and whether Slice 3 versions snapshots before a reader exists.
+
 ### G2 — first-party evidence from inventory
 
 **Delivers:** external addresses, load balancers, Cloud Run and App Engine URLs from the
@@ -3202,7 +3246,9 @@ output. J3 and J4 pass the 0.0.3 scope gates with scans enabled.
 
 ## Later, not scheduled
 
-- AWS, then Azure and Microsoft 365 collectors, on the GCP and Workspace shape.
+- Supabase, then AWS (the order decided 2026-12-08, after G9's first milestone), then Azure
+  and Microsoft 365 collectors, on the integration contract of G9. Each has its roadmap entry
+  written, with the `security-consultant`, when it is scheduled.
 - Other SaaS tenants (Slack, the payment provider's dashboard settings where an API
   allows it), and secrets shared in Drive, Slack or Notion.
 - A workstation profile for the host collector (disk encryption, screen lock, endpoint
