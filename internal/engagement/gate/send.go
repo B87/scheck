@@ -317,7 +317,7 @@ func (s *sending) failed(err error, beforeResponse bool, resp *Response) (Result
 	var nerr net.Error
 	var rt *retry
 	finishFailure := func(response *Response, retry *retry) (Result, *retry) {
-		if s.r.exchange != nil || s.a.b.op.Auth == WorkspaceADC {
+		if s.r.exchange != nil || s.a.b.op.google {
 			// net/http errors embed the real URL, including an unbound customer id.
 			// Private authentication/bootstrap failures expose only typed execution status.
 			s.res.Detail = "the Google request could not complete; see the execution status"
@@ -472,7 +472,7 @@ func (s *sending) roundTrip(ctx context.Context) (Result, *retry) {
 		out.TLS = s.tlsInfo(resp.TLS, nil)
 	}
 	out.Header, s.e.Headers, out.Redactions = keepHeaders(resp.Header, s.red)
-	if a.b.op.Auth == WorkspaceADC {
+	if a.b.op.google {
 		out.Header = nil
 		s.e.Headers = 0
 		out.Redactions = nil
@@ -552,7 +552,7 @@ func (g *Gate) pipeline(res *Result, out *Response, a admitted, r Request, resp 
 	case len(raw) > 0 && !accepts(op.Accept, resp.Header.Get("Content-Type")):
 		code = codeContentType
 		redacted, _ := red.Redact(raw)
-		if !op.GitHubMetadata && op.Auth != WorkspaceADC {
+		if !op.GitHubMetadata && !op.google {
 			out.hash = hash(redacted)
 		}
 	// 7. JSON is never parsed cut, so JSON over its cap is not kept; its
@@ -622,7 +622,7 @@ func (g *Gate) pipeline(res *Result, out *Response, a admitted, r Request, resp 
 			out.Body, out.Population = sh.body, sh.pop
 			p.kept, p.next, p.done = sh.pop != nil, sh.next, sh.done
 		} else {
-			if op.Auth != WorkspaceADC {
+			if !op.google {
 				out.hash = hash(redacted)
 			}
 		}
@@ -630,7 +630,7 @@ func (g *Gate) pipeline(res *Result, out *Response, a admitted, r Request, resp 
 	// body that is JSON is first redacted value by value, as a 2xx body
 	// is, so the same body reveals no more as an error.
 	default:
-		if op.WorkflowYAML || op.GitHubMetadata || op.Auth == WorkspaceADC {
+		if op.WorkflowYAML || op.GitHubMetadata || op.google {
 			// Error responses never retain an encoded contents body.
 			if op.WorkflowYAML {
 				out.Body = []byte(`{"error":"workflow read did not succeed"}`)
@@ -639,7 +639,7 @@ func (g *Gate) pipeline(res *Result, out *Response, a admitted, r Request, resp 
 			}
 			// A Google 403 that is a rate limit stays one (docs/spec/scope.md,
 			// "Status codes that mislead"): the fixed body keeps only that.
-			if op.Auth == WorkspaceADC && resp.StatusCode == http.StatusForbidden {
+			if op.google && resp.StatusCode == http.StatusForbidden {
 				if redacted, _, err := red.RedactJSON(raw); err == nil && googleRateLimited(redacted) {
 					out.Body = []byte(`{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}`)
 				} else if err == nil && googleServiceDisabled(redacted) {
@@ -674,7 +674,7 @@ func (g *Gate) pipeline(res *Result, out *Response, a admitted, r Request, resp 
 	rt := g.classify(res, a, r, resp, out)
 	if code != "" && ok && res.Reason == "" {
 		res.end("unavailable:"+code, codeDetail(code, limit))
-		if (code == codeTooLarge && (op.WorkflowYAML || op.GitHubMetadata || op.Auth == WorkspaceADC)) || code == codeWorkflowLimit || code == codeMetadataLimit || code == codePopulationLimit {
+		if (code == codeTooLarge && (op.WorkflowYAML || op.GitHubMetadata || op.google)) || code == codeWorkflowLimit || code == codeMetadataLimit || code == codePopulationLimit {
 			res.Reason = "limit_reached"
 		}
 	}

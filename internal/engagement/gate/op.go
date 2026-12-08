@@ -334,6 +334,11 @@ type compiled struct {
 	// emptyNoContent, set only from the surface table, treats HTTP 204 with
 	// no body as {}. A collector cannot turn it on.
 	emptyNoContent bool
+	// google says the op reads a private Google JSON API under a Google
+	// credential binding: bodies are strict JSON objects, error bodies are
+	// replaced by fixed ones, and no header or hash of a body is kept. It
+	// is set from the binding, never by a collector.
+	google bool
 	// sig is a probe op's compiled signature.
 	sig *regexp.Regexp
 }
@@ -750,6 +755,7 @@ func (c *compiled) validateBody() error {
 		return errors.New("accepts JSON and other types; a JSON op accepts only JSON")
 	}
 	c.json = jsonTypes > 0
+	c.google = op.Auth == WorkspaceADC
 	if (len(op.Keep) > 0 || op.List != nil) && !c.json {
 		return errors.New("keeps fields or lists items, so it accepts only JSON")
 	}

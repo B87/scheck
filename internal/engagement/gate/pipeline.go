@@ -494,7 +494,7 @@ type shaped struct {
 // redacted is (docs/spec/scope.md, "Responses").
 func (g *Gate) shape(r Request, a admitted, redacted []byte, h http.Header) shaped {
 	op := a.b.op
-	if op.Auth == WorkspaceADC {
+	if op.google {
 		if _, err := strictGoogleObject(redacted); err != nil {
 			return shaped{code: codeMalformed}
 		}
@@ -512,7 +512,7 @@ func (g *Gate) shape(r Request, a admitted, redacted []byte, h http.Header) shap
 	if op.List.Envelope != "" && scalarAt(doc, "kind") != op.List.Envelope {
 		return shaped{code: codeMalformed}
 	}
-	if op.Auth == WorkspaceADC {
+	if op.google {
 		if obj, ok := doc.(map[string]any); ok {
 			if value, present := obj[op.List.Items]; present && value == nil {
 				return shaped{code: codeMalformed}
@@ -854,7 +854,7 @@ func (g *Gate) nextCursor(op *compiled, doc any, h http.Header) (string, bool) {
 	var v string
 	if l.Next.Field != "" {
 		f, ok := fieldAt(doc, l.Next.Field)
-		if ok && op.Auth == WorkspaceADC && (f == nil || f == "") {
+		if ok && op.google && (f == nil || f == "") {
 			return "", true
 		}
 		if !ok || f == nil || f == "" {
