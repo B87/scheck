@@ -617,7 +617,10 @@ intent:
 
 func TestMailboxApprovalValidatesAndDoesNotChangeScope(t *testing.T) {
 	root := minimal + "  - saas: google-workspace:example.com\n"
-	only := root + "authorization:\n  mailboxes:\n    - {asset: google-workspace:example.com, by: CEO, date: 2026-10-06, expires: 2026-12-01, note: lab}\n"
+	// The approval's window holds today: validation warns on one that has
+	// ended or not begun by the wall clock.
+	day := func(d int) string { return time.Now().AddDate(0, 0, d).Format(time.DateOnly) }
+	only := root + "authorization:\n  mailboxes:\n    - {asset: google-workspace:example.com, by: CEO, date: " + day(-1) + ", expires: " + day(30) + ", note: lab}\n"
 	res, err := Parse("e.yaml", []byte(only), testOpts)
 	if err != nil {
 		t.Fatal(err)
