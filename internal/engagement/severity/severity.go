@@ -29,8 +29,9 @@ type Declarations struct {
 	Internet map[string]string
 }
 
-// Exposed is one URL declared exposed on purpose.
-type Exposed struct{ URL, Reason, Key string }
+// Exposed is one URL, or one cloud resource (its canonical locator,
+// gcp:<project>/buckets/<name>), declared exposed on purpose.
+type Exposed struct{ URL, Resource, Reason, Key string }
 
 // Matter is one data.matters_most entry: the asset id it names, the
 // asset's name, what the data is, and its key (data.matters_most[i]).
@@ -86,8 +87,13 @@ var rules = []rule{
 			return finding.Ref{}, "", false
 		}
 		for _, e := range d.Exposed {
-			if e.URL == in.j.Subject.Key {
+			if e.URL != "" && e.URL == in.j.Subject.Key {
 				return finding.Ref{Key: e.Key}, "You declared this URL exposed on purpose: " + e.Reason, true
+			}
+			// A resource lowers only the finding on that exact resource
+			// (docs/spec/engagement.md, "Cloud resources").
+			if e.Resource != "" && e.Resource == in.j.Subject.Key && in.def.Subject == "bucket" {
+				return finding.Ref{Key: e.Key}, "You declared this bucket public on purpose: " + e.Reason, true
 			}
 		}
 		return finding.Ref{}, "", false

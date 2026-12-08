@@ -31,7 +31,8 @@ func (r *Resolved) GateScope(at time.Time) gate.Scope {
 	}
 	for _, list := range [][]Exposure{r.Intent.ExposedOnPurpose, r.Intent.NotExposed} {
 		for _, e := range list {
-			if u, err := parseURL(e.URL); err == nil { // validated
+			// A cloud resource entry is no entry point.
+			if u, err := parseURL(e.URL); e.URL != "" && err == nil { // validated
 				s.intent = append(s.intent, u)
 			}
 		}

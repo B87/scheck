@@ -364,7 +364,7 @@ OAuth scopes as an unranked assessment-credential warning, never a posture findi
 ([github-collector.md](github-collector.md#principal-and-resume)). E6 Workspace
 reporting uses the same unranked warning for supported observed grant evidence
 ([workspace-collector.md](workspace-collector.md#credential-files-and-profiles)). GCP
-will report a credential that can write the same way (0.0.3 G1), as an unranked `gcp_credential_warning`
+reports a credential that can write the same way (0.0.3 G1, built in step 5), as an unranked `gcp_credential_warning`
 observed with `testIamPermissions` (decided 2026-12-08;
 [gcp-collector.md](gcp-collector.md#the-credential-check)). This is how data stores are judged from the control plane: whether a
 database is publicly accessible, what its VPC firewall rules and authorized networks
@@ -1015,14 +1015,14 @@ The report prints what left the machine as one fixed block (`report.md`, "The re
 endpoint (`oauth2.googleapis.com/token`), op class `credential_exchange`. The
 credential source builds its body, its response never enters the evidence path, and it
 is audited with its status only. There is no GraphQL in 0.0.2. From 0.0.3 G1 (decided
-2026-12-08; `getIamPolicy` built in step 2, `testIamPermissions` planned for step 5) the gate
+2026-12-08; `getIamPolicy` built in step 2, `testIamPermissions` in step 5) the gate
 admits exactly two classes of read-only `POST` for GCP, each a reviewed registry entry
 (`gate.PostClass` in `internal/engagement/gate/op.go`) with a literal body template and a
 cited provider document:
 `getIamPolicy` on a project, folder or organization, with the literal body
-`{"options":{"requestedPolicyVersion":3}}`, and `testIamPermissions` on a project (and, to
-verify in the live test, an organization), with a literal, versioned list of permissions
-([gcp-collector.md](gcp-collector.md#boundary)). The invariants test rejects a `POST`
+`{"options":{"requestedPolicyVersion":3}}`, and `testIamPermissions` on a project only (the
+organization is not tested), with a literal, versioned list of permissions
+(`CredentialPermissionsVersion`; [gcp-collector.md](gcp-collector.md#boundary)). The invariants test rejects a `POST`
 op outside the two classes, a body that is not a registry literal and a class without a
 citation. No caller supplies a body. E6 credential exchanges are private gate requests; a
 collector cannot submit a token body or directly sequence the exchange.
@@ -1034,11 +1034,16 @@ surface's own token, minted with exactly its one scope by its own audited exchan
 never the baseline token (a per-mailbox surface, one token per admitted mailbox, acting
 as that account and admitted from current inventory before each exchange); the gate
 refuses it when the profile does not select the surface ([workspace-collector.md](workspace-collector.md#credential-files-and-profiles)).
-From 0.0.3 G1 (built in step 1; `quota_project` planned for step 5) a GCP op takes the token of the same credential file, minted with the one scope
+From 0.0.3 G1 (built in steps 1 and 5) a GCP op takes the token of the same credential file, minted with the one scope
 `https://www.googleapis.com/auth/cloud-platform` (the APIs it reads do not all document a
 read-only scope, so read-only is enforced by the declared list and the roles granted), and,
 when the engagement file sets `assets.<cloud root>.quota_project` (an in-scope project), an
-`x-goog-user-project` header; the credential file's own quota project is never used ([gcp-collector.md](gcp-collector.md#credentials)).
+`x-goog-user-project` header. The gate attaches it only to a GCP read, never to the token
+exchange, and only once its own session admits the project (a project root's own project; under an
+organization root, a project the hierarchy walk returned active), so the organization's bind
+never carries it, nor do the walk's pages until one returns the declared project; the walk's
+later pages do. The audit line records it as `quota_project`. The credential file's own
+quota project is never used ([gcp-collector.md](gcp-collector.md#credentials)).
 
 **Where credentials come from:**
 
@@ -1073,9 +1078,9 @@ or unusable permission evidence never establishes read-only access. The exact
 interpretation and remediation are in
 [github-collector.md](github-collector.md#principal-and-resume). Workspace and GCP
 are distinct: E6 uses an unranked observed-grant warning under
-[workspace-collector.md](workspace-collector.md#credential-files-and-profiles); GCP will use an
-unranked warning too (`gcp_credential_warning`, decided 2026-12-08, 0.0.3 G1): one
-`testIamPermissions` call with a literal, versioned list of write permissions, whose
+[workspace-collector.md](workspace-collector.md#credential-files-and-profiles); GCP uses an
+unranked warning too (`gcp_credential_warning`, decided 2026-12-08, built in 0.0.3 G1 step 5): one
+`testIamPermissions` call for each project read, with a literal, versioned list of write permissions, whose
 outcome is a run note and never a finding, and a failed call is `unknown`, never "read-only"
 ([gcp-collector.md](gcp-collector.md#the-credential-check)). Most small teams will use the token they
 already have: refusing it ends the engagement, while reporting it gives the operator

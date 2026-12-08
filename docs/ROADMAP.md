@@ -2463,10 +2463,12 @@ the feature a company pays for a second time: comparing two runs. Still rules on
 
 ### G1 — GCP collector
 
-**Status: in progress.** The specification (step 0) is
-[spec/gcp-collector.md](spec/gcp-collector.md). Steps 1 to 3 are built: the binding, the
-hierarchy walk, the `getIamPolicy` class, the IAM rules, and the firewall and Cloud SQL rules;
-steps 4 and 5 are not.
+**Status: steps 1 to 5 built** (2026-12-08); the slice is not closed. The specification (step 0)
+is [spec/gcp-collector.md](spec/gcp-collector.md). Built: the binding, the hierarchy walk, the
+`getIamPolicy` and `testIamPermissions` classes, the IAM, firewall, Cloud SQL, storage and audit
+log rules, the credential note, the cloud declarations and interview questions, context note
+C4, the example and the `make live` test. The live test is written and has not been run, so
+every item the spec marks *unconfirmed* is open, and "Done when" is not met.
 
 **Delivers:** a declared list of read API calls over the services' own current `GET`
 lists, plus two reviewed read-only `POST` classes. Rules for: IAM bindings to
@@ -2584,9 +2586,50 @@ passes of that day where these differ):
      member on the bucket's own policy does not block its disproval as one above does;
      `gcp.bucket_public`'s fix says to remove the grant "from its permissions" when the
      grant is on a level above.
-5. **The credential warning, the declarations and the interview** (Q1 to Q4, whose wording
-   the `client` subagent checks), coverage wording, the example under `docs/examples/`,
-   and the `make live` test (written; run only by the maintainer).
+5. **The credential warning, the declarations and the interview** (Q1 to Q4), coverage
+   wording, the example under `docs/examples/`, and the `make live` test (written; run only by
+   the maintainer). Built; its own decisions are in the spec's "As built in step 5": the
+   `testIamPermissions` class (a project only), the credential check in Recon (first 100
+   projects), `quota_project`, `people[].google`, `access.admins` by cloud root,
+   `exposed_on_purpose[].resource`, an accepted risk's cloud subject, C4, and the four questions
+   (`gcp_google`, `gcp_admins`, `gcp_backups`, `gcp_public`; wording in `spec/engagement.md`,
+   "Intake"). This step closes the carried items of steps 2 and 4 for `access.admins` by cloud
+   root, `people[].google`, `exposed_on_purpose[].resource`, `accepted_risks[].subject` on a cloud
+   resource, C4 and `gcp.bucket_public`'s remediation and `exposure` move; the other carried
+   items stay. The slice-closing review (2026-12-08) is fixed in the step: a domain holding Owner
+   or Editor keeps `identity.unexpected_admin` incomplete beside a listed user's disproval; a
+   person is not disproved over a level, or an unread part, whose deciding entry does not list
+   them; an accepted risk's cloud subject must lie in its `asset`; the quota-project wording says
+   the walk's pages after the declared project carry the header; the readout's "not observed"
+   line is not printed while a group or domain holds a role; the credential warning's data
+   sentence names the projects it rests on. The `client` subagent's interview pass (two
+   operators) is in the four questions' wording, and Q3's "do not know" records nothing (open
+   decision 20's part for it closed). Carried:
+   - the eight not-judged items of the cloud row beyond organization policies (acting as a
+     service account, workload identity, VM metadata secrets, Cloud Run and Functions invokers,
+     other resources' public access, GKE, API keys, billing) are not on the report's fixed list
+     (`internal/engagement/report/fixed.go`): that list prints in every report, so adding them
+     changes the non-GCP goldens;
+   - the lines that always print under a cloud root are in the cloud row's reason
+     (`CoveragePlan.RowAlso`), the report having no plan-fed "Not checked" list;
+   - quota under an organization root: intake can check only by locator that the project is
+     under the root, and the gate confirms membership after the walk, so the organization's
+     bind, and the walk's pages until one returns the declared project, carry no header (the
+     walk's later pages do); whether they need one for a user credential is a live pin, logged
+     and not asserted;
+   - `testIamPermissions` on an organization is not sent (unconfirmed in the spec); a 403 on
+     it is classified `insufficient_permission:resourcemanager.projects.get`, also unconfirmed;
+   - the credential check tests the first 100 projects; the rest make the outcome `unknown`, and
+     the note names the first project not answered, not each;
+   - decided by the implementing session and not in the spec before: `intent.not_exposed`
+     refuses `resource`; a project root with no `access.admins` entry does not borrow an
+     organization root's (the spec's "else the organization's" says the other; open
+     decision 26 in `spec/gcp-collector.md`);
+   - the live test's pins, logged and not asserted: project exclusions against the `_Default`
+     sink's, the read-only scope per API, page-size maxima, aggregated keys, the empty-scope
+     warning, `unreachables`, `projection=full` and `objectRetention`, rate-limit headers, deny
+     policies and conditions in `testIamPermissions`, an effective organization policy with no
+     rules.
 
 Interview questions with their consumers (`spec/engagement.md`, "Intake"): the Owner and
 Editor holders each cloud root should have (`access.admins`), a personal Google account
@@ -2605,7 +2648,7 @@ expansion of `group:` members through Cloud Identity, and the link from a person
 to their GCP roles. Also G4 (decided 2026-12-08): the IAM of resources other than buckets (disk
 images F-GCP-21, snapshots, datasets, secrets, Cloud Run), which G1 does not read.
 
-**Carried from E7's definition** (2026-10-09), closed by step 5: the definition of an
+**Carried from E7's definition** (2026-10-09), closed in step 5 (built): the definition of an
 exposure finding (`spec/engagement.md`, "Severity in context") covers "a named resource
 readable by anyone" (a public bucket), as the high anchor "a bucket readable by anyone,
 not declared public" assumes.

@@ -448,7 +448,9 @@ var (
 )
 
 // parseCloudResource parses a resource locator that key takes, of one of
-// kinds. Built in G1 step 4 for data.backups[].resource only.
+// kinds: data.backups[].resource (G1 step 4), and
+// intent.exposed_on_purpose[].resource and the resource forms of an
+// accepted risk's subject (G1 step 5).
 func parseCloudResource(s string, kinds ...string) (CloudResource, error) {
 	rest, ok := strings.CutPrefix(s, ProviderGCP+":")
 	if !ok {

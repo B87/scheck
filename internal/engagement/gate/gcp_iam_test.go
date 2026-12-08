@@ -84,8 +84,10 @@ func TestGCPPostRegistryInvariants(t *testing.T) {
 	if pc.body != `{"options":{"requestedPolicyVersion":3}}` || pc.auth != GCPADC || !strings.Contains(pc.doc, "getIamPolicy") {
 		t.Fatalf("%+v", pc)
 	}
-	if len(postClasses) != 1 {
-		t.Fatal("a read-only POST class was added without review")
+	// Exactly the two reviewed classes (docs/spec/gcp-collector.md,
+	// "Boundary").
+	if len(postClasses) != 2 || postClasses[TestIAMPermissions].body == "" {
+		t.Fatal("the read-only POST classes are not exactly getIamPolicy and testIamPermissions")
 	}
 	saved := postClasses[GetIAMPolicy]
 	defer func() { postClasses[GetIAMPolicy] = saved }()

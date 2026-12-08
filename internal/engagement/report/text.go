@@ -165,9 +165,9 @@ func (t *text) header() {
 		}
 	}
 	for _, note := range t.r.Notes {
-		if note.Kind == "github_credential" || note.Kind == "github_credential_warning" || note.Kind == "workspace_credential" || note.Kind == "workspace_credential_warning" {
+		if slices.Contains([]string{"github_credential", "github_credential_warning", "workspace_credential", "workspace_credential_warning", "gcp_credential", "gcp_credential_warning"}, note.Kind) {
 			label := "Credential"
-			if note.Kind == "github_credential_warning" || note.Kind == "workspace_credential_warning" {
+			if strings.HasSuffix(note.Kind, "_credential_warning") {
 				label = "Warning"
 			}
 			t.field("", label, 15, clean(note.Source)+": "+clean(note.Detail))
@@ -919,7 +919,7 @@ func (t *text) reasonText(rd ReasonDetail) string {
 			"iam_condition":                 "the role is granted with a condition scheck does not interpret",
 			"group_members":                 "the role is held by a group, and the group's members are not read in this version",
 			"inherited_policy_not_read":     "roles granted on the folder or organization above the project were not read; someone may hold Owner there",
-			"admins_not_declared":           "who is expected to administer a cloud root cannot be declared in this version, so an expected administrator cannot be told from an unexpected one",
+			"admins_not_declared":           "access.admins names nobody for this cloud root or project, so an expected administrator cannot be told from an unexpected one",
 			"people_not_declared":           "no people entry names this account, or gives the details this check needs",
 			"listeners":                     "the listening sockets could not be read",
 			"packages":                      "neither the dpkg nor the rpm package database could be read",

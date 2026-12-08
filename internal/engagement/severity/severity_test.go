@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/b87/scheck/internal/collector/gcp"
 	"github.com/b87/scheck/internal/collector/workspace"
 	"github.com/b87/scheck/internal/finding"
 )
@@ -96,6 +97,36 @@ func TestExposedOnPurposeIsTerminal(t *testing.T) {
 	s := fired(finding.IDWebSecretInResponse)
 	s.Subject = finding.Subject{Kind: "url", Key: "https://example.com/"}
 	if c := Grade(s, "", d); c.Severity != finding.SevCritical || len(c.Moves) != 0 {
+		t.Fatal(c)
+	}
+}
+
+// A bucket declared public on purpose by its resource locator lowers
+// gcp.bucket_public on that exact bucket, and nothing else: not another
+// bucket, not a URL-keyed finding, and not gcp.backup_bucket_unprotected,
+// whose subject has the same form (docs/spec/engagement.md, "Cloud
+// resources").
+func TestExposedResourceLowersOnlyThatBucket(t *testing.T) {
+	d := Declarations{Exposed: []Exposed{{Resource: "gcp:example-prod/buckets/example-downloads", Reason: "downloads", Key: "intent.exposed_on_purpose[0]"}}}
+	j := fired(gcp.IDBucketPublic)
+	j.Subject = finding.Subject{Kind: "bucket", Key: "gcp:example-prod/buckets/example-downloads"}
+	c := Grade(j, "cloud:gcp:example-prod", d)
+	if c.Severity != finding.SevInfo || c.Moves[0].Rule != "exposed_on_purpose" || c.Moves[0].Ref.Key != "intent.exposed_on_purpose[0]" ||
+		!strings.Contains(c.Moves[0].Why, "You declared this bucket public on purpose: downloads") {
+		t.Fatal(c)
+	}
+	j.Subject.Key = "gcp:example-prod/buckets/example-other"
+	if c := Grade(j, "cloud:gcp:example-prod", d); c.Severity == finding.SevInfo {
+		t.Fatal(c)
+	}
+	b := fired(gcp.IDBackupBucketUnprotected)
+	b.Subject = finding.Subject{Kind: "bucket", Key: "gcp:example-prod/buckets/example-downloads"}
+	if c := Grade(b, "cloud:gcp:example-prod", d); c.Severity == finding.SevInfo {
+		t.Fatal(c)
+	}
+	u := fired(finding.IDWebVersionDisclosed)
+	u.Subject = finding.Subject{Kind: "url", Key: ""}
+	if c := Grade(u, "", d); c.Severity == finding.SevInfo {
 		t.Fatal(c)
 	}
 }

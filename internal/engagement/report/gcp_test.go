@@ -76,9 +76,15 @@ func gcpProjectRoot(*testing.T) Input {
 		Detail:           "GCP inventory, IAM policies, service accounts and keys, buckets, firewall rules, instances, Cloud SQL instances and log settings read; notes and coverage show any unresolved evidence.",
 		NetworkPrincipal: &Principal{Identity: "service account scheck@example-sec.iam.gserviceaccount.com", Scopes: []string{"https://www.googleapis.com/auth/cloud-platform"}, ScopesSource: "provider"},
 		InventoryNotes: []Note{
-			{Kind: "gcp_inventory", Source: asset, Detail: "Read as service account scheck@example-sec.iam.gserviceaccount.com. Google returned the token's scopes as https://www.googleapis.com/auth/cloud-platform; effective permissions were not tested."},
+			{Kind: "gcp_inventory", Source: asset, Detail: "Read as service account scheck@example-sec.iam.gserviceaccount.com. Google returned the token's scopes as https://www.googleapis.com/auth/cloud-platform. A token with the cloud-platform scope can do more than scheck sends; the credential note says which of the write permissions scheck tested it holds."},
 			{Kind: "gcp_inventory", Source: asset, Detail: "Project bound; Check reads its IAM policy, service accounts and keys, firewall rules, instances, forwarding rules, Cloud SQL instances, storage buckets and their policies, and log sinks and exclusions."},
 		}}
+	// The credential check found write and data-read permissions: the
+	// unranked warning, as the collector words it.
+	cred := gcp.Evidence{Credential: &gcp.CredentialCheck{Version: "gcp-credential-permissions:2026-12-08", Projects: []gcp.CredentialRead{
+		{Project: "example-prod", Outcome: gcp.CredentialBeyondReads, Held: []string{"resourcemanager.projects.setIamPolicy", "storage.objects.get"}}}}}
+	n := gcp.CredentialNote(cred, asset)
+	a.InventoryNotes = append(a.InventoryNotes, Note{Kind: n.Kind, Source: n.Source, Detail: n.Detail})
 	const deploy, compute = "deploy@example-prod.iam.gserviceaccount.com", "111-compute@developer.gserviceaccount.com"
 	e := gcp.Evidence{Binding: gcp.Binding{Project: "example-prod", Number: "111", Parent: "none", State: "ACTIVE", Read: gcpRead("g000001")},
 		Projects: gcp.Population[gcp.Project]{Complete: true}, Folders: gcp.Population[gcp.Folder]{Complete: true},
@@ -126,8 +132,17 @@ func gcpProjectRoot(*testing.T) Input {
 		{Name: "_Default", Disabled: &off, HasFilter: true, Filter: gcpDefaultFilter,
 			Exclusions: []gcp.Exclusion{{Name: "drop-reads", Filter: `LOG_ID("cloudaudit.googleapis.com/data_access")`, Disabled: &off}}},
 	}
-	gcpWith(&a, e, gcp.Context{BackupResources: []gcp.BackupResource{{Project: "example-prod", Kind: "buckets", Name: "example-backups"}}, People: []gcp.Person{{Handle: "alice", Addresses: []string{"alice@example.com"}, Kind: "employee"}}})
-	return graded(gcpInput(a))
+	// access.admins lists alice for the root; bob signs in with a personal
+	// Google account declared under people[].google.
+	gcpWith(&a, e, gcp.Context{BackupResources: []gcp.BackupResource{{Project: "example-prod", Kind: "buckets", Name: "example-backups"}},
+		People:         []gcp.Person{{Handle: "alice", Addresses: []string{"alice@example.com"}, Kind: "employee"}, {Handle: "bob", Addresses: []string{"bob.dev@gmail.com"}, Kind: "contractor"}},
+		ExpectedAdmins: []string{"alice"}, AdminsDeclared: true})
+	in := gcpInput(a)
+	// C4: the declared backup bucket is in the project of a Cloud SQL
+	// instance (BackupPlaces), as the engagement words it.
+	in.ContextNotes = []ContextNote{{Kind: NoteContextBackups, Source: "data.backups[0]",
+		Detail: "`data.backups[0]` names bucket example-backups in example-prod, which also holds a Cloud SQL instance. Your backups are in the same project as the database they back up; one compromised Owner can delete both."}}
+	return graded(in)
 }
 
 // An organization root: a public grant on the organization, a folder
@@ -139,10 +154,18 @@ func gcpOrganizationRoot(*testing.T) Input {
 		Detail:           "GCP inventory, IAM policies, service accounts and keys, buckets, firewall rules, instances, Cloud SQL instances and log settings read; notes and coverage show any unresolved evidence.",
 		NetworkPrincipal: &Principal{Identity: "a user credential (application default credentials)", ScopesSource: "unknown"},
 		InventoryNotes: []Note{
-			{Kind: "gcp_inventory", Source: org, Detail: "Read as a user credential (application default credentials). Returned credential permissions are unknown; effective permissions were not tested."},
+			{Kind: "gcp_inventory", Source: org, Detail: "Read as a user credential (application default credentials). Google did not return the token's scopes. A token with the cloud-platform scope can do more than scheck sends; the credential note says which of the write permissions scheck tested it holds."},
 			{Kind: "gcp_inventory", Source: org, Detail: "Organization hierarchy read: projects 3; folders 1; excluded by your exclude entries 1. Check reads the IAM policies of the organization, its folders and each project, and each project's service accounts and keys, firewall rules, instances, forwarding rules, Cloud SQL instances, storage buckets and their policies, and log sinks and exclusions."},
 		}}
 	e := gcpOrgEvidence()
+	// The credential check: two projects answered with none of the list,
+	// one refused, so whether the credential can change anything was not
+	// determined.
+	e.Credential = &gcp.CredentialCheck{Version: "gcp-credential-permissions:2026-12-08", Projects: []gcp.CredentialRead{
+		{Project: "example-prod", Outcome: gcp.CredentialNoneObserved}, {Project: "example-dev", Outcome: gcp.CredentialNoneObserved},
+		{Project: "example-team", Outcome: gcp.CredentialUnknown, Read: gcp.Read{Reason: "insufficient_permission:resourcemanager.projects.get"}}}}
+	n := gcp.CredentialNote(e, org)
+	a.InventoryNotes = append(a.InventoryNotes, Note{Kind: n.Kind, Source: n.Source, Detail: n.Detail})
 	gcpWith(&a, e, gcp.Context{Declared: map[string]string{"example-prod": "cloud:gcp:example-prod"}})
 	return graded(gcpInput(a,
 		AssetInput{Name: "prod", ID: "cloud:gcp:example-prod", Kind: "cloud", Status: "collected", Collector: "gcp", Label: "GCP", InventoryRead: true, ReadWith: org, Detail: "read with " + org},
@@ -277,7 +300,8 @@ func TestGCPJudgmentsReachTheReport(t *testing.T) {
 		"gcp.sql_public_authorized_networks gcp:example-prod/sql/main":                                         "high",
 		"gcp.sql_backups_disabled gcp:example-prod/sql/main":                                                   "medium",
 		"gcp.sa_key_user_managed gcp:example-prod/serviceAccounts/deploy@example-prod.iam.gserviceaccount.com": "medium",
-		"identity.unattributed_admin bob.dev@gmail.com":                                                        "high",
+		"identity.unexpected_admin bob.dev@gmail.com":                                                          "medium",
+		"identity.external_admin bob.dev@gmail.com":                                                            "medium",
 		"gcp.bucket_public gcp:example-prod/buckets/example-exports":                                           "high",
 		"gcp.audit_logs_excluded gcp:example-prod/sinks/_default/exclusions/drop-reads":                        "medium",
 		"gcp.data_access_logs_off gcp:example-prod":                                                            "low",
@@ -417,5 +441,36 @@ func TestGCPLoggingRowIsNotWorkspaces(t *testing.T) {
 	// row judges it (the shared rule of Builds, conservative).
 	if !slices.ContainsFunc(rw.NotJudged, func(i FixedItem) bool { return i.ID == "logging.workspace_alerts" }) || len(rw.Reasons) != 0 {
 		t.Fatalf("%+v", rw)
+	}
+}
+
+// A listed administrator beside a whole domain holding Owner: alice is
+// disproved, but which accounts of the domain are expected was not judged,
+// so identity.unexpected_admin is not complete on the asset, and a run
+// compared with an earlier one cannot call another holder's finding fixed.
+func TestGCPDomainHolderKeepsUnexpectedAdminIncomplete(t *testing.T) {
+	// A group, whose members are not read, keeps it incomplete the same
+	// way, through its own abstention.
+	for _, member := range []string{"domain:example.com", "group:ops@example.com"} {
+		t.Run(member, func(t *testing.T) { unexpectedAdminBeside(t, member) })
+	}
+}
+
+func unexpectedAdminBeside(t *testing.T, member string) {
+	const asset = "cloud:gcp:example-prod"
+	a := AssetInput{Name: "prod", ID: asset, Kind: "cloud", Root: true, Status: "collected", Collector: "gcp", Label: "GCP", InventoryRead: true}
+	e := gcp.Evidence{Binding: gcp.Binding{Project: "example-prod", Number: "111", Parent: "none", State: "ACTIVE", Read: gcpRead("g000001")},
+		Projects: gcp.Population[gcp.Project]{Complete: true}, Folders: gcp.Population[gcp.Folder]{Complete: true},
+		Check: &gcp.Checked{Projects: []gcp.ProjectRead{{ID: "example-prod", Number: "111", Parent: "none",
+			Policy: gcpPolicy("gcp:example-prod", "g000002", gcp.IAMBinding{Role: "roles/owner", Members: []string{"user:alice@example.com", member}})}},
+			Selection: finding.Selection{Kind: "projects", Unit: "projects", Read: 1, InScope: 1, Budget: gcp.RequestBudget, Spent: 2}}}
+	gcpWith(&a, e, gcp.Context{People: []gcp.Person{{Handle: "alice", Addresses: []string{"alice@example.com"}, Kind: "employee"}}, ExpectedAdmins: []string{"alice"}, AdminsDeclared: true})
+	r := build(gcpInput(a))
+	i := slices.IndexFunc(r.Assessments, func(as Assessment) bool { return as.ID == finding.IDIdentityUnexpectedAdmin && as.Asset == asset })
+	if i < 0 {
+		t.Fatal("no identity.unexpected_admin assessment")
+	}
+	if as := r.Assessments[i]; as.Complete || as.Reason == "" {
+		t.Fatalf("complete over a domain whose accounts were not judged: %+v", as)
 	}
 }

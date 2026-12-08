@@ -64,12 +64,13 @@ func (q Question) Answered(f *File) bool {
 
 // MergedSlices are the slices whose consumers must already exist. E9
 // joins at its step 9 (docs/ROADMAP.md, E9).
-var MergedSlices = []string{"E1a", "E1b", "E1c", "E2", "E4", "E5", "E6", "E7", "E9", "G5", "G3"}
+var MergedSlices = []string{"E1a", "E1b", "E1c", "E2", "E4", "E5", "E6", "E7", "E9", "G5", "G3", "G1"}
 
 // Questions is the interview, in the order scheck init asks.
 // It asks the Intake questions that have a consumer in a merged slice
 // and nothing else (docs/spec/engagement.md, "Intake").
 func Questions() []Question {
+	gcpGoogle, gcpAdmins, gcpBackups, gcpPublic := gcpQuestions()
 	return []Question{
 		{ID: "trigger", Prompt: "What brought you to run this? One of: a customer questionnaire, an audit, a funding round, an incident, or a routine check.",
 			Consumers: []Consumer{{ID: "report.header.trigger", Slice: "E2"}},
@@ -144,8 +145,10 @@ func Questions() []Question {
 			"  where: google-workspace:example.com\n" +
 			"  handles: alice, sam",
 			Consumers: []Consumer{{ID: "identity.unexpected_admin", Slice: "E5"}},
-			answered:  func(f *File) bool { return !hasSaaS(f) || len(f.Access.Admins) > 0 },
+			answered:  func(f *File) bool { return !hasSaaS(f) || anySaaSAdmins(f) },
 			apply:     applyAdmins},
+		gcpGoogle,
+		gcpAdmins,
 		{ID: "deploys", Prompt: "Which repositories deploy the live production environment, as opposed to a demo or a staging copy? One per block. If you do not know the repository, leave this blank. Do not guess a name.\n" +
 			"  name: shop\n" +
 			"  repo: github:org/shop\n" +
@@ -180,14 +183,17 @@ func Questions() []Question {
 			"  audience: internet\n" +
 			"  reason: the shop",
 			Consumers: []Consumer{{ID: "web.version_disclosed", Slice: "E7"}},
-			answered:  func(f *File) bool { return len(f.Intent.ExposedOnPurpose) > 0 },
-			apply:     applyExposed},
+			answered: func(f *File) bool {
+				return slices.ContainsFunc(f.Intent.ExposedOnPurpose, func(e Exposure) bool { return e.URL != "" })
+			},
+			apply: applyExposed},
 		{ID: "restricted", Prompt: "Which exact web addresses must not answer except from a named place? One per block. The place is internet, vpn, lan (the office network), localhost (this machine only), or airgapped. If you do not know the address, leave this blank. This check runs only if you later give a vantage. This interview does not pick one.\n" +
 			"  url: https://shop.example.com/admin\n" +
 			"  audience: vpn",
 			Consumers: []Consumer{{ID: "web.restricted_reachable", Slice: "E7"}},
 			answered:  func(f *File) bool { return len(f.Intent.NotExposed) > 0 },
 			apply:     applyRestricted},
+		gcpPublic,
 		{ID: "framework", Prompt: "Not sure what your websites are built with? Leave this blank: nothing depends on it, and it never makes scheck send anything.\n" +
 			"If you know, give one or more of: laravel, django, rails, spring, wordpress, node (Next.js counts as node), php (any other PHP). Or none (a static site or a hosted platform such as Webflow), on its own. Separate several with commas. Whoever built the site, or your agency, can tell you.\n" +
 			"This is only so that scheck does not ask a Laravel site for a WordPress file. It matters only if you later switch on probes, which are extra requests to your own sites and are off unless you ask. The answer applies to all your websites; unknown means the same as blank.",
@@ -231,6 +237,7 @@ func Questions() []Question {
 			Consumers: []Consumer{{ID: finding.IDEnvFileExposed, Slice: "G5"}},
 			answered:  func(f *File) bool { return !hasHost(f) || anyAppPaths(f) },
 			apply:     applyAppPaths},
+		gcpBackups,
 		{ID: "matters_most", Prompt: "Which of these hold the data that would hurt the company most if it leaked or was lost, such as customer records, payment details, source code or contracts? " +
 			"Give the number of each, and a few words on what the data is, one per line (for example `2: customer orders and invoices`). If you are not sure, leave this blank.\n" +
 			"Problems found on what you pick rank higher. Account and access problems, exposed secrets and open databases there move up one step. " +
@@ -1236,6 +1243,17 @@ func hasDomain(f *File) bool {
 func hasSaaS(f *File) bool {
 	for _, r := range f.Roots {
 		if r.SaaS != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// anySaaSAdmins says access.admins has an entry for a SaaS tenant; a cloud
+// root's entry is the gcp_admins question's.
+func anySaaSAdmins(f *File) bool {
+	for where := range f.Access.Admins {
+		if adminsCloud(f, where) == "" {
 			return true
 		}
 	}

@@ -15,7 +15,11 @@ import (
 func (r *run) declarations() severity.Declarations {
 	d := severity.Declarations{Production: map[string]severity.Production{}}
 	for i, e := range r.res.Intent.ExposedOnPurpose {
-		if ref, err := parseURL(e.URL); err == nil {
+		if c, err := parseCloudResource(e.Resource, "buckets"); e.Resource != "" && err == nil { // validated
+			d.Exposed = append(d.Exposed, severity.Exposed{Resource: c.String(), Reason: e.Reason, Key: fmt.Sprintf("intent.exposed_on_purpose[%d]", i)})
+			continue
+		}
+		if ref, err := parseURL(e.URL); e.URL != "" && err == nil {
 			d.Exposed = append(d.Exposed, severity.Exposed{URL: strings.TrimPrefix(ref.ID, "url:"), Reason: e.Reason,
 				Key: fmt.Sprintf("intent.exposed_on_purpose[%d]", i)})
 		}

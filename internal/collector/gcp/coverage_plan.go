@@ -2,6 +2,7 @@ package gcp
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -114,6 +115,10 @@ func (e Evidence) Coverage() []finding.CoveragePlan {
 			{Name: "Disk snapshots and images", Detail: "Who can read disk snapshots and images is not read in this version", Unassessed: "disk snapshots and images anyone can read"},
 		},
 		Builds: []string{"cloud.admin_people", "cloud.admin_service_accounts", "cloud.keys", "cloud.databases", "cloud.firewall", "cloud.public_storage"},
+		// The lines that always print (docs/spec/gcp-collector.md,
+		// "Reporting and coverage"); a project root's folder and
+		// organization above are its groups' inherited gap.
+		RowAlso: "virtual machines' contents were not read unless the VM is also a host you listed; projects outside your roots were not read",
 	}
 	data := finding.CoveragePlan{
 		Area:       finding.AreaData,
@@ -126,7 +131,7 @@ func (e Evidence) Coverage() []finding.CoveragePlan {
 		Label: "GCP",
 		Groups: []finding.CoverageGroup{
 			group("GCP administrator roles held by people (Owner and Editor)", []string{finding.IDIdentityUnexpectedAdmin, finding.IDIdentityUnattributedAdmin, finding.IDIdentityExternalAdmin},
-				"Checked: Owner and Editor held by people, groups and domains on "+read+", attributed by the Workspace addresses under people. Not checked: the members of groups; who is expected to hold Owner or Editor cannot be declared for a cloud root in this version", inherited),
+				"Checked: Owner and Editor held by people, groups and domains on "+read+", attributed by the Workspace and Google addresses under people, against who access.admins says should hold them. Not checked: the members of groups", inherited),
 			group("GCP personal Google accounts and projects outside an organization", []string{IDPersonalAccountMember, IDProjectWithoutOrganization},
 				"Checked: personal Google accounts ("+strings.Join(consumerDomains, ", ")+") holding any role on "+read+", and whether the project has an organization", inherited),
 		},
@@ -268,15 +273,22 @@ func (e Evidence) Outcome() Outcome {
 // "The not-judged list"): what will not decide for lack of a declaration.
 func NotJudged(e Evidence, asset string, c Context) []string {
 	var out []string
-	if !c.AdminsDeclared {
-		out = append(out, fmt.Sprintf("`identity.unexpected_admin` on `%s` will not be judged: `access.admins` cannot list a cloud root's administrators in this version, so scheck cannot tell an expected Owner or Editor from an unexpected one.", asset))
+	switch {
+	case !c.adminsDeclared():
+		out = append(out, fmt.Sprintf("`identity.unexpected_admin` on `%s` will not be judged: `access.admins` has no entry for it, so scheck cannot tell an expected Owner or Editor from an unexpected one.", asset))
+	case !c.AdminsDeclared:
+		// Only projects that are roots of their own have an entry: roles on
+		// the organization, its folders and every other project are not
+		// judged.
+		projects := slices.Sorted(maps.Keys(c.ProjectAdmins))
+		out = append(out, fmt.Sprintf("`identity.unexpected_admin` on `%s` will be judged only for roles on %s: `access.admins` has no entry for the root itself, so Owner or Editor held anywhere else in it is not judged expected or unexpected.", asset, strings.Join(projects, ", ")))
 	}
 	named := false
 	for _, p := range c.People {
 		named = named || len(p.Addresses) > 0
 	}
 	if !named {
-		out = append(out, fmt.Sprintf("`identity.unattributed_admin` on `%s` will not be judged: no `people` entry gives a Workspace address, so scheck cannot say whose the accounts holding Owner or Editor are.", asset))
+		out = append(out, fmt.Sprintf("`identity.unattributed_admin` on `%s` will not be judged: no `people` entry gives a Workspace or Google address, so scheck cannot say whose the accounts holding Owner or Editor are.", asset))
 	}
 	if b := e.Binding; b.Organization == "" && (b.Parent == "organization" || b.Parent == "folder") {
 		out = append(out, fmt.Sprintf("Roles granted above `%s` will not be read: its folder's and organization's policies are read only under an organization root, so Owner or Editor granted there is not judged.", asset))

@@ -24,6 +24,9 @@ type Credential struct {
 	value     string
 	secret    string
 	secrets   []string
+	// quota is the X-Goog-User-Project a GCP read carries: set by the gate
+	// on a per-request copy, only from an admitted quota_project.
+	quota string
 }
 
 // minTokenLength is shorter than any GitHub token. A shorter value is a

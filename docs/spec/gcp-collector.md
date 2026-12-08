@@ -3,8 +3,9 @@
 The collector for `cloud: gcp:` roots (`internal/collector/gcp`, 0.0.3 G1): what it
 reads, what each rule fires on, is disproved by and abstains on, its base severity, and
 what the report never claims. Status: design. It becomes contract as each step of G1
-lands ([ROADMAP.md](../ROADMAP.md), "G1 — GCP collector"); until then it describes the
-target, not the build. Step 1 is built: the gate's binding (`internal/engagement/gate/gcp.go`), the
+lands ([ROADMAP.md](../ROADMAP.md), "G1 — GCP collector"). Steps 1 to 5 are built, so
+what this file states as decided is contract, except what it marks *unconfirmed* or "to
+verify in the live test": the `make live` test is written and has not been run. Step 1 is built: the gate's binding (`internal/engagement/gate/gcp.go`), the
 root bind, the organization's hierarchy walk, Recon wiring and the report's area predicate. Step 2
 is built: the `getIamPolicy` class, the policy, service account and key reads, the IAM rules
 (`iam.go`, `keys.go`, `policy.go`, `tables.go`), Plan's project order and Check's reads
@@ -13,8 +14,13 @@ is built: the `getIamPolicy` class, the policy, service account and key reads, t
 (`compute.go`), the two firewall rules (`firewall.go`), the three Cloud SQL rules (`sql.go`)
 and the shared port list `internal/ports`. Step 4 is built: the Cloud Storage, Cloud Logging and
 Organization Policy reads, the two storage rules (`storage.go`), the three audit log rules
-(`logging.go`) and `data.backups[].resource`. "As built in step 2", "As built in step 3" and
-"As built in step 4" say where the build settles what this file leaves open.
+(`logging.go`) and `data.backups[].resource`. Step 5 is built: the credential check
+(`credential.go`), the cloud declarations (`people[].google`, `access.admins` for a cloud root,
+`assets.<cloud root>.quota_project`, `intent.exposed_on_purpose[].resource`, an accepted risk's
+cloud subject), the four interview questions, the context note C4, the coverage wording, the
+example `docs/examples/gcp.yaml` and `test/live/gcp_test.go`. "As built in step 2", "As built in
+step 3", "As built in step 4" and "As built in step 5" say where the build settles what this
+file leaves open.
 
 The maintainer decided its shape on 2026-12-08, from a `security-consultant` define pass
 of that day (rules, severities, coverage, wording, questions), a `modularity` design pass
@@ -41,14 +47,14 @@ nothing else.
 | 2 | the IAM rules: public bindings, service account roles, the identity ids on the cloud asset, personal accounts, no organization, keys |
 | 3 | firewall and Cloud SQL rules |
 | 4 | storage, backups and logging rules |
-| 5 | the credential warning, the declarations and the interview, coverage wording, the example under `docs/examples/`, the `make live` test (written; run only by the maintainer) |
+| 5 | the credential warning, the declarations and the interview, coverage wording, the example under `docs/examples/`, the `make live` test (written; run only by the maintainer). Built |
 
 **As built in step 2** (2026-12-08; each is the implementing session's, for the maintainer
 to confirm):
 
 - *The `POST` registry.* `gate.PostClass` holds one class, `getIamPolicy`: its literal body,
-  the three Resource Manager URLs, `GCPADC` and the cited document. `testIamPermissions` is not
-  registered until "The credential check" is built (step 5). The gate sends the class's body
+  the three Resource Manager URLs, `GCPADC` and the cited document; step 5 added the second class,
+  `testIamPermissions` ("As built in step 5"). The gate sends the class's body
   with `Content-Type: application/json`; an op names the class, never a body.
 - *Admission.* A folder's policy is admitted only for a folder the organization's walk
   returned; a key list only for a service account the same project's current account list
@@ -57,8 +63,8 @@ to confirm):
 - *Order and budget.* Check reads the organization's and each active folder's policy, then each
   selected project in Plan's order: its policy, its account list to the last page, then each
   account's keys (a disabled account's keys are not read). Plan's tiers (`TiersVersion`) are
-  `data.matters_most`, declared assets, then the rest by project id; the `data.backups` tier
-  arrives with that declaration (step 4). There is no project cap; `RequestBudget` (4,000) counts
+  `data.matters_most`, declared assets, then the rest by project id; the `data.backups` tier is
+  step 4's. There is no project cap; `RequestBudget` (4,000) counts
   Recon's sent requests too, and a cut is `limit_reached` with the selection line.
 - *Absent arrays.* A policy's absent `bindings` or `auditConfigs`, and an absent `members`, are
   empty, as a list's absent array is (the gate's list rule); `null` or another shape leaves the
@@ -72,10 +78,8 @@ to confirm):
 - *Not yet read.* `gcp.sa_editor`'s `attribute:runs_workload` was never applied in step 2
   (step 3 applies it from the instance lists). The scanning credential's own key
   is not marked: the bind summary does not carry `private_key_id` (a redaction hit there would
-  drop the principal). `PrivilegedRolesVersion`'s `object_delete` list arrives with its rule
-  (step 4). `people[].google` and `access.admins` for a cloud root are step 5: until then
-  `identity.unexpected_admin` abstains `unavailable:admins_not_declared` on every cloud root,
-  and attribution reads `people[].workspace` only.
+  drop the principal). `PrivilegedRolesVersion`'s `object_delete` list is step 4's.
+  `people[].google` and `access.admins` for a cloud root are step 5's ("As built in step 5").
 - *Coverage.* The Cloud configuration plan has three groups ("Access granted to anyone on the
   project, folder or organization"; "Administrator roles held by service accounts, including
   the default ones"; "Long-lived service account keys and their age") and names buckets,
@@ -101,12 +105,11 @@ to confirm):
   entry dropped, and each level where a member of a kind scheck does not recognise holds any
   role. Its reason is the first failed read's (a permission, say), else
   `unavailable:gcp_inventory` for an unread or excluded project, else `unavailable:gcp_evidence`.
-  `identity.unexpected_admin`'s abstains `unavailable:admins_not_declared` on every cloud root
-  whoever holds Owner or Editor (a `domain:` holder included, which gets no judgment of that
-  id of its own), and never disproves until `access.admins` can name a cloud
-  root (step 5). `identity.unattributed_admin`'s over the root abstains
-  `unavailable:people_not_declared` when no `people` entry gives an address, as Plan's
-  not-judged line says, even when nobody holds Owner or Editor. An exclusion drop changes only these judgments over the root: it does not make
+  `identity.unexpected_admin`'s abstains `unavailable:admins_not_declared` when a level read has
+  no `access.admins` entry deciding it, and is a disproval only when `access.admins` says
+  who may hold the roles ("As built in step 5"). `identity.unattributed_admin`'s over the
+  root abstains `unavailable:people_not_declared` when no `people` entry gives an address, as
+  Plan's not-judged line says, even when nobody holds Owner or Editor. An exclusion drop changes only these judgments over the root: it does not make
   the root's population incomplete for the per-level rules, which judge the levels read.
 - *Federated principals are not recognised in G1.* A member that is not `user:`, `group:`,
   `domain:`, `serviceAccount:`, `deleted:`, `allUsers` or `allAuthenticatedUsers` (a Workforce or
@@ -340,8 +343,8 @@ to confirm):
   scope (a declaration, as `account` is); one scheck cannot parse, a wildcard, a missing
   part, another kind or an invalid name exits 3 at intake. *Spec problem:* engagement.md,
   "Cloud resources", gave the locator to step 5; "As built in step 3" and ROADMAP to step
-  4 (engagement.md now says what step 4 built). `exposed_on_purpose[].resource`, `accepted_risks[].subject` on a cloud resource and C4
-  stay step 5's. Plan reads the project holding a declared resource right after
+  4. `exposed_on_purpose[].resource`, `accepted_risks[].subject` on a cloud resource and C4
+  are step 5's, built ("As built in step 5"). Plan reads the project holding a declared resource right after
   `data.matters_most` (`TiersVersion` `gcp-project-tiers:2026-12-08.2`). The rule judges
   only buckets so named under the root: one missing from a whole list, or a list not whole,
   abstains; a project outside the root is not judged. The raise `workload_can_delete` reads
@@ -390,11 +393,163 @@ to confirm):
   Logging row (its limits are the fixed list, as when it is alone), and `logging.cloud_audit`
   stays on that list, since not every asset feeding the row judges it.
 - *Remediation.* `gcp.bucket_public`'s fix tells the operator to declare a public bucket
-  under `intent.exposed_on_purpose`, whose `resource` key is step 5's; until then that
-  advice cannot be followed (carried to step 5).
-- *Severity.* `gcp.bucket_public`'s `exposure` move waits for step 5's
-  `exposed_on_purpose[].resource`; until then a bucket meant to be public is reported at its
-  base.
+  under `intent.exposed_on_purpose`, whose `resource` key is step 5's ("As built in step 5").
+- *Severity.* `gcp.bucket_public`'s `exposure` move is step 5's `exposed_on_purpose[].resource`
+  ("As built in step 5").
+
+**As built in step 5** (2026-12-08; each is the implementing session's, for the maintainer
+to confirm, except where the text says decided):
+
+- *A project root's inherited roles* (from the slice-closing review, 2026-12-08). A project
+  root whose parent is a folder or an organization, or whose parent is unknown, inherits
+  roles and audit configuration granted above it, which are read only under an
+  organization root. The people rules (`identity.*` over the cloud asset,
+  `gcp.personal_account_member`) and the audit-log rules therefore never disprove over
+  such a root: their root judgment abstains `unavailable:inherited_policy_not_read`,
+  while a person its `access.admins` entry lists is still disproved. Without it, an
+  Owner grant moved from the project to the organization made `scheck diff` call the
+  earlier finding fixed. Declare the organization as the root to have these judged.
+- *The second `POST` class.* `testIamPermissions` is the registry's second and last class
+  (`gate.TestIAMPermissions`, `CredentialPermissionsVersion` `gcp-credential-permissions:2026-12-08`).
+  The op `gcp.credential_test` goes to `https://cloudresourcemanager.googleapis.com/v3/projects/{project}:testIamPermissions`
+  only: the organization is not tested (the spec called it unconfirmed). Its body is the literal
+  JSON of the 14 permissions in the order of "The credential check", and a test pins it against
+  the list the collector reads. `checkGCPOp` requires that the op keep only `permissions` and
+  have a project subject. It is admitted as the project's policy read is: under a project root,
+  its own project, with the caller naming none; under an organization root, only a project the
+  whole walk returned, active and not excluded. The invariants test requires exactly two
+  classes. A 403 on it is classified `insufficient_permission:resourcemanager.projects.get`
+  (Browser); *unconfirmed*, a live pin.
+- *The credential check.* It runs in Recon after the bind and the walk, in Plan's project order
+  (`gcp.Select`), for at most the first 100 projects; the rest are "not tested" and make the
+  combined outcome `unknown`. It counts against `RequestBudget` and stops on a read that ends
+  the session. The answer is read strictly: an absent `permissions` is none held; `null`, a
+  non-array, a name that is not on the gate's list, a redaction, a cut body or a status other
+  than 200 is `unknown`. Only names from the gate's literal list are printed, so no string the
+  target returned reaches the note. The outcomes are `beyond_reads`, `none_observed` and
+  `unknown`, combined as the worst (`beyond_reads`, then `unknown`, then `none_observed`). The
+  notes are unranked: no severity, acceptance, ranking, coverage or exit code. A
+  `gcp_credential_warning` is also logged to stderr as `warning:` in Recon, as Workspace's is,
+  and printed in the report's header as "Warning", a `gcp_credential` as "Credential", as GitHub's
+  and Workspace's are. No note says "read-only".
+- *The quota project.* `assets.<cloud root>.quota_project` is checked at intake: only on a cloud
+  root's own `assets` entry, a GCP project id, equal to the project root or under the
+  organization root, not excluded; otherwise exit 3. The gate takes it as `Config.QuotaProjects`,
+  by root, and attaches `X-Goog-User-Project` only to GCP reads, never to the token exchange,
+  and only once the session admits the project: a project root's own project (so its bind
+  carries it), and under an organization root only a project the walk returned active. So under
+  an organization root the organization's own bind read never carries it, nor do the walk's pages
+  until one of them returns the declared project; every walk page after that one does (decided
+  2026-12-08: kept, since the project is then in scope and it can only help a user credential's
+  walk; a gate test pins it). If Resource Manager needs a quota project for a user credential on
+  the bind or the walk's first pages, `quota_project` cannot help; the live test logs it and does
+  not assert it. The audit entry carries the field `quota_project`. The credential file's
+  `quota_project_id` is never sent (tested). Under an organization root a `gcp_inventory` note
+  says reads were charged to the quota project from the moment the walk returned it, the walk's
+  later pages included, and the organization's own read and the pages before not; or that the
+  walk did not return it.
+- *Declarations.* `people[].google` is one namespace with `workspace`: an address appears once
+  across both, and a `user:` member is attributed over both. A key of `access.admins` may be a
+  cloud root (as written, or by its `assets` name); a cloud asset that is not a root is refused;
+  a person listed for one needs a `workspace` or `google` address. Under an organization root a
+  project root's own entry decides the roles on that project (`ProjectAdmins`), the organization's
+  entry decides every other level. A project root with no entry does not borrow an organization
+  root's: its binding does not say which organization holds it. This is how the build reads
+  "else the organization's" ("People with primitive roles"); it is for the maintainer to
+  confirm. `intent.exposed_on_purpose[].resource` takes exactly one of `url` and `resource`, a
+  bucket only, under a cloud root and not excluded, with the wording of "Cloud resources" in
+  engagement.md; a duplicate resource is refused. `intent.not_exposed` refuses `resource` (the
+  spec was silent; a public bucket is reported whether or not it is declared not exposed). A
+  resource entry is no web entry point and no input to a web rule. The severity table's
+  `exposed_on_purpose` row moves a resource only for a definition whose subject kind is `bucket`
+  (so `gcp.backup_bucket_unprotected`, whose subject has the same form, is not lowered), and
+  words it "You declared this bucket public on purpose: <reason>". An accepted risk's `subject`
+  for a cloud kind is parsed per kind: `cloud_level`, `cloud_member` (a `serviceAccount:` member
+  only), `service_account`, `firewall`, `sql_instance`, `bucket`, `audit_exemption` (a user,
+  group, service account or domain checked in lowercase; any other member Google returns is
+  accepted as written when it holds no `/` or space) and `log_route` (`sinks/_default`,
+  `sinks/_default/exclusions/<n>`, `exclusions/<n>`). A `folders/` or `organizations/` level is
+  accepted only with an organization root; a project must fall under a cloud root and no
+  exclude. The subject must also lie in the entry's `asset`, as the report pairs them (decided
+  2026-12-08): with a project as the asset, a subject in that project only; with an organization
+  root, a subject in a project under it, in a folder, or on that organization (not another
+  organization's number). A cloud subject on an asset that is not a cloud root or project is
+  refused too. Each exits 3 at intake. Intake tells that a project is under an organization only
+  by locator: which organization holds a project is read in Recon. A test parses every subject the
+  GCP goldens print and checks it against the asset the golden pairs it with.
+- *Rules.* `identity.unexpected_admin` fires on an active grant at a level whose deciding entry
+  (the project's own, else the root's) does not list the person; it is a disproval only when
+  every grant is at a level that lists them and settled; it abstains `unavailable:admins_not_declared`
+  when a grant's level has no entry, and with its own reason when a grant scheck cannot settle
+  (a condition) is at an unlisted level. It is not disproved either while a level whose deciding
+  entry does not list the person was not read whole, or a part of the root never read (a folder,
+  a project cut, excluded or not walked) is decided by an entry that does not list them: it
+  abstains with that level's or part's reason, as a grant there was not seen (decided
+  2026-12-08). A whole domain holding a role, with `access.admins` declared, makes the root
+  judgment abstain `unavailable:people_not_declared` ("which of them are expected was not
+  judged") whoever else holds one, so a listed user's disproval beside it never leaves the rule
+  complete (decided 2026-12-08; a group abstains on its own subject). The readout lists an
+  administrator named in `access.admins` that was not seen holding Owner or Editor, only when
+  every level was read whole and no group or whole domain holds either role (the person may hold
+  one through it); it is not a finding. `data.matters_most` raising the cloud area was built in step 2.
+- *Context note C4* is built in `internal/engagement/notes.go` from `gcp.BackupPlaces`
+  (`storage.go`), only on a complete bucket list, or a Cloud SQL list that was read and names an
+  instance. Wording: "`data.backups[i]` names bucket X in <project>, and the bucket list for
+  <project> has no such bucket." and "`data.backups[i]` names bucket X in <project>, which also
+  holds a Cloud SQL instance. Your backups are in the same project as the database they back up;
+  one compromised Owner can delete both." (the sentence of this file kept, after the fact it rests
+  on).
+- *Coverage wording.* The identity group's limit reads "attributed by the Workspace and Google
+  addresses under people, against who access.admins says should hold them. Not checked: the
+  members of groups". The two lines that always print are carried in the cloud row's reason
+  (`CoveragePlan.RowAlso`), the report having no plan-fed "Not checked" list. The report's
+  reason phrase for `unavailable:admins_not_declared` is "access.admins names nobody for this
+  cloud root or project, so an expected administrator cannot be told from an unexpected one".
+  `gcp.bucket_public`'s remediation names `resource: gcp:<project>/buckets/<bucket>`. The
+  inventory note's "Read as ..." line says: "A token with the cloud-platform scope can do more
+  than scheck sends; the credential note says which of the write permissions scheck tested it
+  holds."
+- *Plan's not-judged lines* (`gcp.NotJudged`): "`identity.unexpected_admin` on `<asset>` will not
+  be judged: `access.admins` has no entry for it, so scheck cannot tell an expected Owner or
+  Editor from an unexpected one."; when only project roots under an organization have entries,
+  "`identity.unexpected_admin` on `<asset>` will be judged only for roles on <projects>:
+  `access.admins` has no entry for the root itself, so Owner or Editor held anywhere else in it is
+  not judged expected or unexpected."; "`identity.unattributed_admin` on `<asset>` will not be
+  judged: no `people` entry gives a Workspace or Google address, so scheck cannot say whose the
+  accounts holding Owner or Editor are."; and for a project root with a parent, the line about
+  roles granted above it.
+- *The interview* asks four questions, only when the file names a cloud root; none contacts
+  anything. Their wording and consumers are in engagement.md, "Intake"; the `client` subagent
+  played two operators on them on 2026-12-08, and its three points are in the wording: where to
+  look in the console (Q1, Q2), both `where:` forms and people only (Q2), and that Cloud SQL's
+  automatic backups are not a bucket (Q3). `data.backups` answered "unknown" records nothing, as a
+  blank answer does; the report's backups coverage says what it could not check (decided
+  2026-12-08, closing that part of open decision 20).
+- *Report schema.* The note `kind` enum gains `gcp_credential`, `gcp_credential_warning` and
+  `context_backups`. `SchemaVersion` is not bumped: the engagement report is unpublished, and
+  step 1 added `gcp_inventory` without one.
+- *The live test* (`test/live/gcp_test.go`, build tag `live`, `make live`; written, not run).
+  It needs `SCHECK_LIVE=1` and `SCHECK_LIVE_GCP_PROJECT` (it skips without it), and takes
+  `SCHECK_LIVE_GCP_ORGANIZATION`, `SCHECK_LIVE_GCP_PLAIN_BUCKET` and `SCHECK_LIVE_GCP_QUOTA`. It
+  goes only through the gate with `gcp.Ops`. It asserts: the project root binds;
+  `testIamPermissions` with the 14 permissions in one call answers 200 in a recognized shape;
+  with Security Reviewer and Browser no read is refused for a permission except
+  `gcp.org_policy_pap`; a service account never meets `unavailable:quota_project` (logged for a
+  user credential); no 403 lacks a recognized `ErrorInfo` reason (`forbidden_unrecognized`);
+  `quota_project` is in the audit only when declared; no service account, key, sink or
+  exclusion carries an explicit `disabled: false`; a plain bucket has neither `versioning` nor
+  `retentionPolicy`; the organization binds with Browser. It logs and does not assert: project
+  exclusions against the `_Default` sink's; the read-only scope per API; page-size maxima,
+  aggregated keys, the empty-scope warning and `unreachables`; `projection=full` and
+  `objectRetention`; rate-limit headers; deny policies and conditions in `testIamPermissions`;
+  the effective organization policy with no `rules`; whether an organization's bind or walk
+  needs a quota project for a user credential.
+- *Not built, carried* ([ROADMAP.md](../ROADMAP.md), G1). The eight not-judged items of
+  "Reporting and coverage" beyond organization policies (acting as a service account, workload
+  identity, VM metadata, Cloud Run and Functions invokers, access to other resources, GKE, API
+  keys, billing) are not on the report's fixed list, which prints in every report and so changes
+  the other goldens. `testIamPermissions` on an organization is not sent. The unknown note
+  names the first project not answered, not each.
 
 G1 has no blind development measurement: the lab's GCP part is not sealed before G1's
 first commit, and a seal made after G1's code exists is not blind for G1 (decided
@@ -408,7 +563,7 @@ are `GET`, two reviewed read-only `POST` classes, and the credential exchange:
 | Class | Request | Body |
 |---|---|---|
 | `getIamPolicy` | `POST` to the project, folder or organization (`cloudresourcemanager.googleapis.com/v3/{resource}:getIamPolicy`) | the literal `{"options":{"requestedPolicyVersion":3}}` |
-| `testIamPermissions` | `POST` to the project and, unconfirmed, the organization (`…:testIamPermissions`) | the literal `{"permissions":[…]}` of "The credential check", fixed by `CredentialPermissionsVersion` |
+| `testIamPermissions` | `POST` to a project (`…/projects/{project}:testIamPermissions`); the organization is not tested | the literal `{"permissions":[…]}` of "The credential check", fixed by `CredentialPermissionsVersion` |
 | credential exchange | `POST` to `https://oauth2.googleapis.com/token`, private, as Workspace's baseline exchange | built by the gate; never evidence |
 
 The two reviewed classes are registry entries, each with a literal body template and a
@@ -480,9 +635,9 @@ project is charged [21]. With a user credential, an API that requires one answer
 `USER_PROJECT_DENIED` or names the missing quota project; the sub-items it stops carry
 `unavailable:quota_project`, whose detail says to use a service account or set
 `quota_project`. Google does not publish which APIs need the header, so *to verify in the
-live test:* which of the declared reads do for a user credential. Step 1 sends the header
-never: the gate keeps the place it would be attached, and `quota_project` arrives with the
-declarations in step 5.
+live test:* which of the declared reads do for a user credential. The header is sent as "As
+built in step 5" says: on GCP reads only, never on the token exchange, and only once the
+session admits the project.
 
 **Recommended roles.** The credential holds **Security Reviewer** (`roles/iam.securityReviewer`)
 and **Browser** (`roles/browser`) on the root: the project, or the organization for an
@@ -527,11 +682,12 @@ a service account holding Owner fires `gcp.sa_owner`, and its key fires
 `gcp.sa_key_user_managed`.
 
 It is observed with no write: `testIamPermissions` with the literal list of write
-permissions below, sent in Recon, before the other reads of the asset, once for each
-project the run reads (decided 2026-12-08; under an organization root, for each project the
-hierarchy walk returned, within the project selection of "Roots and binding"). The response
-is the subset the caller holds; no role is needed to test permissions [29]. Whether the
-organization accepts the call is *unconfirmed* and the organization is not tested.
+permissions below, sent in Recon once for each project the run reads (decided 2026-12-08;
+under an organization root, for each project the hierarchy walk returned). It is sent after
+the root bind and the walk, in Plan's project order, for at most the first 100 projects ("As
+built in step 5"). The response is the subset the caller holds; no role is needed to test
+permissions [29]. Whether the organization accepts the call is *unconfirmed* and the
+organization is not tested.
 
 | Permission tested (`CredentialPermissionsVersion`) | Why it is on the list |
 |---|---|
@@ -550,12 +706,14 @@ Outcomes:
   sent only its declared reads and that effective write access beyond the list was not
   tested, recommends a dedicated credential with the recommended roles, and says to
   delete a key made for the assessment when it ends. `storage.objects.get` and
-  `secretmanager.versions.access` get their own sentence: "this credential can read the
-  data in your buckets and secrets; scheck did not".
+  `secretmanager.versions.access` get their own sentence, naming only the projects whose own
+  answer held one: "In <projects> this credential can read the data in buckets or secrets;
+  scheck did not".
 - `none_observed`: none came back. The note says so and that this is not a statement
   that the credential is read-only; it never says "read-only".
-- `unknown`: the call failed, was refused, was cut or returned an unrecognized body.
-  The note says write capability was not determined. A failed call is never "read-only".
+- `unknown`: the call failed, was refused, was cut or returned an unrecognized body, or a
+  selected project was not tested. The note says write capability was not determined and
+  names the first project that was not answered. A failed call is never "read-only".
 
 The note is unranked: no severity, no acceptance, no part of the ranking, coverage or
 exit code. *To verify in the live test:* the most permissions one call accepts (the list
@@ -565,7 +723,9 @@ permission resolves at a project as written.
 As GitHub's, the warning is the note kind `gcp_credential_warning` and the other two
 outcomes are the note kind `gcp_credential` (decided 2026-12-08). With several projects the
 outcomes combine as the worst: `beyond_reads` if any, else `unknown` if any, else
-`none_observed`, and the note lists the projects.
+`none_observed`. A `beyond_reads` note lists each project with the permissions it holds; a
+`none_observed` note names the projects (by count above ten); an `unknown` note names the first
+project not answered.
 
 ## Roots and binding
 
@@ -650,8 +810,8 @@ for a 404 on a read asked to exist), the one the op needs.
 `cloud:gcp:organizations/<id>`. Buckets, firewall rules, keys and service accounts are
 the judgments' subjects (`finding.Subject`), not the gate's.
 
-**The shape of a run.** Recon binds the root, runs the credential check and, for an
-organization root, reads the hierarchy. Plan orders the projects and names the reads
+**The shape of a run.** Recon binds the root, for an organization root reads the hierarchy,
+and runs the credential check. Plan orders the projects and names the reads
 that will not be made. Check reads each project, cheapest reads first. Analyze runs
 `Judge`. A resume re-binds before it reuses anything.
 
@@ -674,8 +834,8 @@ maximum is unconfirmed: Google's default page applies, at most 10 pages per list
 
 ## Reads and projections
 
-Cheapest reads come first: the root bind, the credential check, the hierarchy (an
-organization root only), the policies of the levels read, then per project the service
+Cheapest reads come first: the root bind, the hierarchy (an organization root only), the
+credential check, the policies of the levels read, then per project the service
 accounts and their keys, buckets and their policies, firewall rules, instances and
 forwarding rules, Cloud SQL instances, log sinks and the optional organization policy
 read. Every op is a compiled request with typed parameters and a cursor; hosts are
@@ -692,20 +852,20 @@ GCP. The token exchange stays on `oauth2.googleapis.com` under provider `"google
 |---|---|---|---|---|---|
 | `gcp.root_project` | `GET cloudresourcemanager.googleapis.com/v3/projects/{project}` | none | `name`, `projectId`, `parent`, `state` | `resourcemanager.projects.get` | [1] [7] |
 | `gcp.root_organization` | `GET cloudresourcemanager.googleapis.com/v3/organizations/{organization}` | none | `name`, `state` | `resourcemanager.organizations.get` (*unconfirmed*) | [7] |
-| `gcp.projects` | `GET cloudresourcemanager.googleapis.com/v3/projects?parent={organizations/N or folders/N}` | `pageSize`, `pageToken`; maximum *unconfirmed* | `name`, `projectId`, `parent`, `state` | `resourcemanager.projects.list` on the parent | [2] [7] |
+| `gcp.projects` | `GET cloudresourcemanager.googleapis.com/v3/projects?parent={organizations/N or folders/N}` | `pageToken`; no `pageSize` sent | `name`, `projectId`, `parent`, `state` | `resourcemanager.projects.list` on the parent | [2] [7] |
 | `gcp.folders` | `GET cloudresourcemanager.googleapis.com/v3/folders?parent={organizations/N or folders/N}` | as above | `name`, `parent`, `state` | `resourcemanager.folders.list` | [5] [7] |
 | `gcp.project_iam`, `gcp.folder_iam`, `gcp.organization_iam` | `POST cloudresourcemanager.googleapis.com/v3/{resource}:getIamPolicy`, body `{"options":{"requestedPolicyVersion":3}}` | none | `bindings[].role`, `bindings[].members`, `bindings[].condition.expression`, `auditConfigs[].service`, `auditConfigs[].auditLogConfigs[].logType`, `auditConfigs[].auditLogConfigs[].exemptedMembers` | `resourcemanager.{projects,folders,organizations}.getIamPolicy` | [3] [4] [7] |
-| `gcp.credential_test` | `POST cloudresourcemanager.googleapis.com/v3/{projects/{project} or organizations/{organization}}:testIamPermissions`, body `{"permissions":[…]}` | none | `permissions[]` | none required | [6] [29] |
+| `gcp.credential_test` | `POST cloudresourcemanager.googleapis.com/v3/projects/{project}:testIamPermissions`, body `{"permissions":[…]}` (a project only; the organization is not tested) | none | `permissions[]` | none required; Google's refusal is read as `insufficient_permission:resourcemanager.projects.get` (Browser), *unconfirmed* | [6] [29] |
 | `gcp.firewalls` | `GET compute.googleapis.com/compute/v1/projects/{project}/global/firewalls` | `maxResults` 500, `pageToken` | `name`, `network`, `direction`, `priority`, `disabled`, `sourceRanges`, `sourceTags`, `sourceServiceAccounts`, `targetTags`, `targetServiceAccounts`, `destinationRanges`, `allowed[]` and `denied[]` with `IPProtocol` and `ports` | `compute.firewalls.list` | [9] |
-| `gcp.instances` | `GET compute.googleapis.com/compute/v1/projects/{project}/aggregated/instances?returnPartialSuccess=true` | `maxResults` 500, `pageToken` | per scope: `name`, `zone`, `status`, `tags.items`, `networkInterfaces[].network`, `networkInterfaces[].accessConfigs[].natIP`, `…type`, `networkInterfaces[].ipv6AccessConfigs[].externalIpv6`, `…type`, `serviceAccounts[].email`, `serviceAccounts[].scopes`; the scope's `warning.code`; `unreachables` | `compute.instances.list` (*unconfirmed* for this call) | [9] |
+| `gcp.instances` | `GET compute.googleapis.com/compute/v1/projects/{project}/aggregated/instances?returnPartialSuccess=true` | `maxResults` 100, `pageToken` | per scope: `name`, `zone`, `status`, `tags.items`, `networkInterfaces[].network`, `networkInterfaces[].accessConfigs[].natIP`, `…type`, `networkInterfaces[].ipv6AccessConfigs[].externalIpv6`, `…type`, `serviceAccounts[].email`, `serviceAccounts[].scopes`; the scope's `warning.code`; `unreachables` | `compute.instances.list` (*unconfirmed* for this call) | [9] |
 | `gcp.forwarding_rules` | `GET compute.googleapis.com/compute/v1/projects/{project}/aggregated/forwardingRules?returnPartialSuccess=true` | as above | per scope: `name`, `loadBalancingScheme`, `IPProtocol`, `portRange`, `ports`, `allPorts`, the scope's `warning.code`; `unreachables` | `compute.forwardingRules.list` (*unconfirmed* for this call) | [9] |
-| `gcp.sql_instances` | `GET sqladmin.googleapis.com/v1/projects/{project}/instances` | `maxResults` up to 1000, `pageToken` | `name`, `instanceType`, `settings.ipConfiguration.ipv4Enabled`, `….authorizedNetworks[].value`, `….sslMode`, `….requireSsl`, `….privateNetwork`, `settings.backupConfiguration.enabled`, `….pointInTimeRecoveryEnabled`, `settings.deletionProtectionEnabled` | `cloudsql.instances.list` | [10] |
-| `gcp.buckets` | `GET storage.googleapis.com/storage/v1/b?project={project}&projection=full` | `maxResults` 200 with `full`, `pageToken` | `name`, `iamConfiguration.uniformBucketLevelAccess.enabled`, `iamConfiguration.publicAccessPrevention`, `versioning` (whole: `enabled`), `retentionPolicy` (whole: `retentionPeriod`, `isLocked`, `effectiveTime`), `softDeletePolicy.retentionDurationSeconds`, `acl[].entity`, `defaultObjectAcl[].entity` | `storage.buckets.list`; `projection=full` *unconfirmed* | [11] [13] |
+| `gcp.sql_instances` | `GET sqladmin.googleapis.com/v1/projects/{project}/instances` | `pageToken`; no `maxResults` sent | `name`, `instanceType`, `settings.ipConfiguration.ipv4Enabled`, `….authorizedNetworks[].value`, `….sslMode`, `….requireSsl`, `….privateNetwork`, `settings.backupConfiguration.enabled`, `….pointInTimeRecoveryEnabled`, `settings.deletionProtectionEnabled` | `cloudsql.instances.list` | [10] |
+| `gcp.buckets` | `GET storage.googleapis.com/storage/v1/b?project={project}&projection=full` | `maxResults` 100, `pageToken` | `name`, `iamConfiguration.uniformBucketLevelAccess.enabled`, `iamConfiguration.publicAccessPrevention`, `versioning` (whole: `enabled`), `retentionPolicy` (whole: `retentionPeriod`, `isLocked`, `effectiveTime`), `softDeletePolicy.retentionDurationSeconds`, `acl[].entity`, `defaultObjectAcl[].entity` | `storage.buckets.list`; `projection=full` *unconfirmed* | [11] [13] |
 | `gcp.bucket_iam` | `GET storage.googleapis.com/storage/v1/b/{bucket}/iam?optionsRequestedPolicyVersion=3` | none | `bindings[].role`, `bindings[].members`, `bindings[].condition.expression` | `storage.buckets.getIamPolicy` | [12] |
 | `gcp.service_accounts` | `GET iam.googleapis.com/v1/projects/{project}/serviceAccounts` | `pageSize` 100, `pageToken` | `email`, `disabled` | `iam.serviceAccounts.list` | [8] |
 | `gcp.service_account_keys` | `GET iam.googleapis.com/v1/projects/{project}/serviceAccounts/{email}/keys?keyTypes=USER_MANAGED` | none | `keys[].name`, `keyType`, `keyOrigin`, `validAfterTime`, `validBeforeTime`, `disabled` | `iam.serviceAccountKeys.list` | [8] |
-| `gcp.logging_sinks` | `GET logging.googleapis.com/v2/projects/{project}/sinks` | `pageSize`, `pageToken`; maximum *unconfirmed* | `sinks[].name`, `disabled`, `filter`, `exclusions[].name`, `….filter`, `….disabled` | `logging.sinks.list` | [18] [19] |
-| `gcp.logging_exclusions` | `GET logging.googleapis.com/v2/projects/{project}/exclusions` | `pageSize`, `pageToken`; maximum *unconfirmed* | `exclusions[].name`, `….filter`, `….disabled` | `logging.exclusions.list` | [18] |
+| `gcp.logging_sinks` | `GET logging.googleapis.com/v2/projects/{project}/sinks` | `pageToken`; no `pageSize` sent | `sinks[].name`, `disabled`, `filter`, `exclusions[].name`, `….filter`, `….disabled` | `logging.sinks.list` | [18] [19] |
+| `gcp.logging_exclusions` | `GET logging.googleapis.com/v2/projects/{project}/exclusions` | `pageToken`; no `pageSize` sent | `exclusions[].name`, `….filter`, `….disabled` | `logging.exclusions.list` | [18] |
 | `gcp.org_policy_pap` | `GET orgpolicy.googleapis.com/v2/projects/{project}/policies/storage.publicAccessPrevention:getEffectivePolicy` | none | `spec.rules[].enforce`, whether `spec.rules[].condition` is present (none of its text) | `orgpolicy.policies.get` (optional role) | [16] [17] |
 
 Kept fields are what a rule reads: the projection is set by the gate for every GCP op, never by a collector. A field outside
@@ -719,7 +879,7 @@ What the projections drop on purpose:
   though no G1 rule reads metadata; reading VM metadata for secrets is deferred to G4.
 - A service account key's `privateKeyData` (it appears only in a create response [8]),
   and `keyAlgorithm`.
-- Condition titles and descriptions (free text), a sink's destination, filter and writer
+- Condition titles and descriptions (free text), a sink's destination and writer
   identity, a bucket's object listing (never read), a Cloud SQL instance's addresses,
   users, flags and labels.
 
@@ -1049,7 +1209,9 @@ root>]` the rules abstain, and the readout prints "These accounts hold Owner or 
 <project>: …". `access.admins` and `people` are already declarations the identity area
 reads (`ReadsDeclarations`). Under an organization root the organization root's
 `access.admins` entry applies to every project read under it; a project that is also a root
-of its own uses its own entry when it has one, else the organization's (decided 2026-12-08). The Cloud configuration row's plan
+of its own uses its own entry when it has one, else the organization's (decided 2026-12-08).
+The build does not do the last part: a project root with no entry has none, because its
+binding does not say which organization holds it ("As built in step 5"; open decision 26). The Cloud configuration row's plan
 names "administrator roles held by people" as judged under Identity and access
 ("Reporting and coverage").
 
@@ -1286,7 +1448,10 @@ Identity and access carries `gcp.personal_account_member` and
 `gcp.project_without_organization`, with the identity ids on the cloud asset.
 
 **Not judged in this version** (the row's fixed list, as text; ids are assigned in
-`internal/engagement/report/fixed.go` when each item is written):
+`internal/engagement/report/fixed.go` when each item is written). *Not built:* the eight items
+below beyond the organization policies are not on the report's fixed list yet, because that list
+prints in every report and adding them changes every other golden ("As built in step 5"; carried
+in [ROADMAP.md](../ROADMAP.md), G1):
 
 - organization-wide guardrails (organization policies), apart from the one read that only
   disproves a public bucket;
@@ -1312,7 +1477,9 @@ project), outside scope, or not found (not in a complete list).
 three `gcp.audit_*` rules. Not judged: "whether anyone is alerted on what the logs show"
 and "how long logs are kept".
 
-**Lines that always print** under "Not checked":
+**Lines that always print.** The report has no "Not checked" list fed by a plan, so the first
+two lines are carried in the cloud row's reason ("As built in step 5"); the third is the
+groups' inherited gap:
 
 - "Virtual machines' contents were not read unless the VM is also a host you listed."
 - "Projects outside your roots were not read."
@@ -1321,9 +1488,10 @@ and "how long logs are kept".
 
 **Context note C4 `context_backups`** ([engagement.md](engagement.md), "Context notes") is
 a note, not a finding: "`data.backups[i]` names bucket X in <project>, and the bucket list
-for <project> has no such bucket" (only on a complete list); and "Your backups are in the
-same project as the database they back up; one compromised Owner can delete both" (only
-when the declared bucket's project also holds a Cloud SQL instance).
+for <project> has no such bucket." (only on a complete list); and "`data.backups[i]` names
+bucket X in <project>, which also holds a Cloud SQL instance. Your backups are in the same
+project as the database they back up; one compromised Owner can delete both." (only when a
+Cloud SQL list read names an instance). Built in step 5 (`notes.go`, from `gcp.BackupPlaces`).
 
 **Organization root against project root:**
 
@@ -1370,7 +1538,8 @@ organization's set, a bucket or service account not in its list, and a caller-su
 body or project are refused and never sent; that an excluded project is never
 contacted (the fake counts requests per project); that the registry rejects a `POST` op
 outside the two classes; that no write method exists on the declared list; that the
-quota-project header is never set to a project outside the roots; and that the 401 path
+quota-project header is never set to a project outside the roots, and under an organization
+root is set on no read before the walk returned the declared project; and that the 401 path
 clears binding.
 
 Seeded secrets are asserted absent from the report, the audit log and the persisted run,
@@ -1381,8 +1550,9 @@ provider's host list is pinned, and `scripts/depcheck.sh` holds the collector to
 rules of collectors (no network or process package of its own).
 
 `make live` gains a collector test that reads a test project (and, if the maintainer has
-one, an organization). It is written in step 5 and run only by the maintainer: the
-implementer never runs `make live`. It carries the list below.
+one, an organization): `test/live/gcp_test.go`, written in step 5 and run only by the
+maintainer; the implementer never runs `make live`. It asserts the pins listed under "As built in
+step 5" and logs the rest of the list below.
 
 *To verify in the live test* (each is unconfirmed; none is stated above as fact):
 
@@ -1422,9 +1592,10 @@ shared port tables live (decision 7). What is still open:
 | # | Decision | Options | Who |
 |---|---|---|---|
 | 16 | Whether G2 adopts Cloud Asset Inventory for addresses, load balancers and Cloud Run | G2's own decision | maintainer, at G2 |
-| 20 | The key that holds Q3's "do not know" answer, and the ids of new fixed not-judged items and of the new reason codes | [engagement.md](engagement.md), "Intake"; `fixed.go`; the report's reason table | maintainer, at step 5 and step 1 |
+| 20 | The ids of new fixed not-judged items and of the new reason codes (Q3's "do not know" answer was decided 2026-12-08: it records nothing, "As built in step 5") | `fixed.go`; the report's reason table | maintainer |
 | 22 | The organization root's bind read: whether `resourcemanager.organizations.get` is the read and whether Browser holds it | to verify in the live test | maintainer |
 | 25 | The request budget that bounds a run, and the names `unavailable:token_scope` and `unavailable:forbidden_unrecognized` | decided by the implementing session in step 1, to confirm: 4,000 requests per cloud root ("Limits"), and both names as drafted ("Errors") | maintainer, to confirm |
+| 26 | A project root with no `access.admins` entry: the 2026-12-08 decision says the organization root's entry applies; the build gives it none, since the project's binding does not name its organization | build as is (the root's identity judgments abstain `unavailable:admins_not_declared` until the project root has its own entry), or have Recon read the project's `parent` and apply the entry of an organization root that is declared and holds it | maintainer |
 
 Items marked *unconfirmed* or "to verify in the live test" in the text, and the list under
 "Verification", are open the same way until `make live` is run by the maintainer.

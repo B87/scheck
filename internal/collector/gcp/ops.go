@@ -35,6 +35,10 @@ const (
 	OpLoggingSinks      = "gcp.logging_sinks"
 	OpLoggingExclusions = "gcp.logging_exclusions"
 	OpOrgPolicyPAP      = "gcp.org_policy_pap"
+	// The credential check: which of a fixed list of write
+	// permissions the credential holds on a project, by the reviewed
+	// testIamPermissions POST.
+	OpCredentialTest = "gcp.credential_test" //nolint:gosec // an op id, not a credential
 
 	resourceManager = "https://cloudresourcemanager.googleapis.com/v3"
 	iam             = "https://iam.googleapis.com/v1"
@@ -86,6 +90,7 @@ var Ops = []gate.Op{
 	named(projectList(OpLoggingSinks, logging+"/sinks?pageToken={page_token}", "", "", sinkKeep), "sinks"),
 	named(projectList(OpLoggingExclusions, logging+"/exclusions?pageToken={page_token}", "", "", exclusionKeep), "exclusions"),
 	orgPolicy(),
+	credentialTest(),
 }
 
 // The kept fields of the step 3 reads (docs/spec/gcp-collector.md, "Reads
@@ -166,6 +171,16 @@ func orgPolicy() gate.Op {
 func policyRead(id, path, subject string, params []gate.Param) gate.Op {
 	op := read(id, path, subject, params, policyKeep)
 	op.Method, op.Post = gate.POST, gate.GetIAMPolicy
+	return op
+}
+
+// credentialTest is the credential check: the gate sends the class's
+// literal permission list to a project, and keeps only the permissions
+// the answer says the credential holds (docs/spec/gcp-collector.md, "The
+// credential check").
+func credentialTest() gate.Op {
+	op := read(OpCredentialTest, "/projects/{project}:testIamPermissions", subjectProject, []gate.Param{{Name: "project", Type: gate.GCPProject}}, []string{"permissions"})
+	op.Method, op.Post = gate.POST, gate.TestIAMPermissions
 	return op
 }
 

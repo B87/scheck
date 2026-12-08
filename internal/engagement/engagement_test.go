@@ -246,7 +246,7 @@ func TestValidationErrors(t *testing.T) {
 		{"mailbox missing by", minimal + "  - saas: google-workspace:example.com\nauthorization:\n  mailboxes:\n    - {asset: google-workspace:example.com, date: 2026-10-06, expires: 2026-12-01}\n", 13, "authorization.mailboxes[0].by", "is required", false},
 		{"bad date", minimal + "people:\n  carol: {kind: employee, left: 15/09/2026}\n", 11, "people.carol.left", "YYYY-MM-DD", false},
 		{"unknown handle", minimal + "access:\n  admins:\n    github:example-org: [alice]\n", 12, "access.admins.github:example-org[0]", "not a handle", false},
-		{"admins of a non-tenant", minimal + "people:\n  alice: {kind: employee}\naccess:\n  admins:\n    example.com: [alice]\n", 14, "access.admins.example.com", "not a SaaS tenant", false},
+		{"admins of a non-tenant", minimal + "people:\n  alice: {kind: employee}\naccess:\n  admins:\n    example.com: [alice]\n", 14, "access.admins.example.com", "neither a SaaS tenant nor a cloud root", false},
 		{"dangling reference", minimal + "secrets:\n  production:\n    - {store: env-file, asset: web}\n", 12, "secrets.production[0].asset", "neither an assets name nor a root", false},
 		{"unknown accepted risk", minimal + "people:\n  alice: {kind: employee}\nintent:\n  accepted_risks:\n    - {id: sshd.nope, asset: deploy@203.0.113.5, reason: r, accepted_by: alice}\n", 14, "intent.accepted_risks[0].id", "neither a catalog finding", false},
 		{"accepted risk on an id outside scope", minimal + "people:\n  alice: {kind: employee}\nintent:\n  accepted_risks:\n    - {id: sshd.password_auth_enabled, asset: \"host:198.51.100.7:22\", reason: r, accepted_by: alice}\n", 14, "intent.accepted_risks[0].asset", "canonical id of an asset under a root", false},

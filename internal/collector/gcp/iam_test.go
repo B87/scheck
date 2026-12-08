@@ -368,8 +368,37 @@ func TestPersonalAccountsAndProjectsWithoutOrganization(t *testing.T) {
 	one(t, js, IDProjectWithoutOrganization, "gcp:example-prod", abstained, reasonEvidence)
 	one(t, js, IDPersonalAccountMember, "bob.dev@gmail.com", abstained, reasonEvidence)
 	// None, over a whole read: disproved.
-	js = Judge(checked(t, projectRoot("organization"), &world{policies: map[string]string{"example-prod": `{}`}}, Context{}), "asset", Context{})
+	js = Judge(checked(t, projectRoot("none"), &world{policies: map[string]string{"example-prod": `{}`}}, Context{}), "asset", Context{})
 	one(t, js, IDPersonalAccountMember, "", disproved, "")
+	// Under an organization or folder, a role granted above is inherited
+	// and not read: nothing over the root is disproved.
+	for _, parent := range []string{"organization", "folder"} {
+		js = Judge(checked(t, projectRoot(parent), &world{policies: map[string]string{"example-prod": `{}`}}, Context{}), "asset", Context{})
+		one(t, js, IDPersonalAccountMember, "", abstained, reasonInherited)
+	}
+}
+
+// A project root under an organization: the person the root's entry lists
+// is disproved, but the whole root is not, since Owner granted above is
+// inherited unread. Otherwise scheck diff would call an earlier unexpected
+// Owner fixed when the grant moved to the organization.
+func TestUnexpectedAdminAbstainsOverAProjectRootsInheritedRoles(t *testing.T) {
+	c := Context{AdminsDeclared: true, ExpectedAdmins: []string{"alice"},
+		People: []Person{{Handle: "alice", Addresses: []string{"alice@example.com"}, Kind: "employee"}}}
+	w := &world{policies: map[string]string{"example-prod": policyOf(bind("roles/owner", "user:alice@example.com"))}}
+	for _, parent := range []string{"organization", "folder", ""} {
+		js := Judge(checked(t, projectRoot(parent), w, c), "asset", c)
+		one(t, js, finding.IDIdentityUnexpectedAdmin, "alice@example.com", disproved, "")
+		j := noSubject(t, js, finding.IDIdentityUnexpectedAdmin)
+		if j.Verdict != abstained || j.Reason != reasonInherited {
+			t.Fatalf("parent %q: %+v", parent, j)
+		}
+	}
+	// With no parent there is nothing above: the root is decided.
+	js := Judge(checked(t, projectRoot("none"), w, c), "asset", c)
+	if _, ok := verdicts(js, finding.IDIdentityUnexpectedAdmin)[""]; ok {
+		t.Fatalf("a root judgment with nothing above: %+v", js)
+	}
 }
 
 func TestServiceAccountKeys(t *testing.T) {
@@ -659,7 +688,7 @@ func TestUnrecognizedMemberStopsPeopleDisproval(t *testing.T) {
 	}
 	// principalSet:// holding any role, Viewer here, stops them too.
 	w = &world{policies: map[string]string{"example-prod": policyOf(bind("roles/viewer", "principalSet://iam.googleapis.com/locations/global/workforcePools/corp/*"))}}
-	js = Judge(checked(t, projectRoot("organization"), w, c), "asset", c)
+	js = Judge(checked(t, projectRoot("none"), w, c), "asset", c)
 	one(t, js, IDPersonalAccountMember, "", abstained, reasonEvidence)
 	one(t, js, finding.IDIdentityUnattributedAdmin, "", abstained, reasonEvidence)
 }

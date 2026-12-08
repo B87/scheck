@@ -53,8 +53,9 @@ const (
 )
 
 // Class says what an op is for. A principal op reads who the credential is
-// (GitHub's /user), never a target; a credential exchange is the one POST
-// the gate allows (docs/spec/scope.md, "Methods and credentials").
+// (GitHub's /user), never a target; a credential exchange is a POST the
+// gate allows beside the two reviewed read-only classes below
+// (docs/spec/scope.md, "Methods and credentials").
 type Class string
 
 // The op classes.
@@ -77,7 +78,34 @@ const (
 	// GetIAMPolicy reads a Resource Manager project, folder or
 	// organization's IAM policy (docs/spec/gcp-collector.md, "Boundary").
 	GetIAMPolicy PostClass = "getIamPolicy"
+	// TestIAMPermissions asks which of a fixed list of write permissions
+	// the credential holds on a project: the credential check
+	// (docs/spec/gcp-collector.md, "The credential check").
+	TestIAMPermissions PostClass = "testIamPermissions"
 )
+
+// CredentialPermissionsVersion versions the credential check's
+// permission list; a change to the list changes it and the class's body
+// (docs/spec/gcp-collector.md, "Versioned data").
+const CredentialPermissionsVersion = "gcp-credential-permissions:2026-12-08" //nolint:gosec // a table version, not a credential
+
+// credentialPermissions is the credential check's list, in the order the
+// body names it. The body below is its literal JSON (op_test pins the
+// two together): no permission comes from a caller, a parameter or a
+// response.
+var credentialPermissions = []string{
+	"resourcemanager.projects.setIamPolicy", "resourcemanager.projects.delete",
+	"iam.serviceAccountKeys.create", "iam.serviceAccounts.actAs", "iam.serviceAccounts.getAccessToken",
+	"storage.buckets.setIamPolicy", "storage.objects.delete",
+	"storage.objects.get", "secretmanager.versions.access",
+	"compute.firewalls.update", "compute.instances.setMetadata",
+	"cloudsql.instances.update", "cloudsql.instances.delete",
+	"logging.sinks.update",
+}
+
+// CredentialPermissions is a copy of the credential check's list, for the
+// collector's recognition of the answer and its wording.
+func CredentialPermissions() []string { return slices.Clone(credentialPermissions) }
 
 // postClass is one reviewed class: its literal body, the compiled URL
 // templates it may be sent to, the binding it needs and the provider
@@ -89,15 +117,27 @@ type postClass struct {
 	doc  string
 }
 
-// postClasses is the registry of reviewed read-only POSTs. A POST op
-// outside it is refused, and its body is never anything but the literal
-// here. testIamPermissions arrives with the credential check (G1 step 5).
+// postClasses is the registry of reviewed read-only POSTs, exactly two
+// (docs/spec/gcp-collector.md, "Boundary"). A POST op outside it is
+// refused, and its body is never anything but the literal here.
+// testIamPermissions goes to a project only: whether an organization
+// accepts it is unconfirmed, and the organization is not tested.
 var postClasses = map[PostClass]postClass{
 	GetIAMPolicy: {
 		body: `{"options":{"requestedPolicyVersion":3}}`,
 		urls: []string{gcpProjectIAMURL, gcpFolderIAMURL, gcpOrganizationIAMURL},
 		auth: GCPADC,
 		doc:  "https://docs.cloud.google.com/resource-manager/reference/rest/v3/projects/getIamPolicy",
+	},
+	TestIAMPermissions: {
+		body: `{"permissions":["resourcemanager.projects.setIamPolicy","resourcemanager.projects.delete",` +
+			`"iam.serviceAccountKeys.create","iam.serviceAccounts.actAs","iam.serviceAccounts.getAccessToken",` +
+			`"storage.buckets.setIamPolicy","storage.objects.delete","storage.objects.get","secretmanager.versions.access",` +
+			`"compute.firewalls.update","compute.instances.setMetadata","cloudsql.instances.update","cloudsql.instances.delete",` +
+			`"logging.sinks.update"]}`,
+		urls: []string{gcpCredentialTestURL},
+		auth: GCPADC,
+		doc:  "https://docs.cloud.google.com/resource-manager/reference/rest/v3/projects/testIamPermissions",
 	},
 }
 

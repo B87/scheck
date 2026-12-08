@@ -30,11 +30,12 @@ func TestSurfaceIsTheDeclaredReads(t *testing.T) {
 		switch {
 		case op.Method == gate.GET && op.Post == "" && (rm || iam || compute || sql || storage || logging || orgpolicy):
 		case op.Method == gate.POST && op.Post == gate.GetIAMPolicy && rm && strings.HasSuffix(op.URL, ":getIamPolicy"):
+		case op.Method == gate.POST && op.Post == gate.TestIAMPermissions && op.URL == "https://cloudresourcemanager.googleapis.com/v3/projects/{project}:testIamPermissions":
 		default:
-			t.Fatalf("%s is neither a GET nor the reviewed getIamPolicy POST", op.ID)
+			t.Fatalf("%s is neither a GET nor one of the two reviewed POSTs", op.ID)
 		}
 	}
-	if strings.Join(ids, ",") != "gcp.root_project,gcp.root_organization,gcp.projects,gcp.folders,gcp.project_iam,gcp.folder_iam,gcp.organization_iam,gcp.service_accounts,gcp.service_account_keys,gcp.firewalls,gcp.instances,gcp.forwarding_rules,gcp.sql_instances,gcp.buckets,gcp.bucket_iam,gcp.logging_sinks,gcp.logging_exclusions,gcp.org_policy_pap" {
+	if strings.Join(ids, ",") != "gcp.root_project,gcp.root_organization,gcp.projects,gcp.folders,gcp.project_iam,gcp.folder_iam,gcp.organization_iam,gcp.service_accounts,gcp.service_account_keys,gcp.firewalls,gcp.instances,gcp.forwarding_rules,gcp.sql_instances,gcp.buckets,gcp.bucket_iam,gcp.logging_sinks,gcp.logging_exclusions,gcp.org_policy_pap,gcp.credential_test" {
 		t.Fatal(ids)
 	}
 	if len(RuleIDs()) != 20 {

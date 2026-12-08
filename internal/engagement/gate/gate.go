@@ -13,6 +13,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -153,6 +154,13 @@ type Config struct {
 	Session int
 	// Version goes into the User-Agent.
 	Version string
+	// QuotaProjects are the engagement file's assets.<cloud root>.quota_project,
+	// by cloud root: the one project a root's GCP reads may be charged to.
+	// Intake checked each is under its root and not excluded; the gate
+	// attaches it only once its own session admits that project. The
+	// credential file's quota_project_id is never read for this
+	// (docs/spec/gcp-collector.md, "Credentials").
+	QuotaProjects map[string]string
 	// Getenv reads credentials and proxy settings; nil is os.Getenv.
 	Getenv func(string) string
 	Net    *Net
@@ -253,7 +261,8 @@ func New(cfg Config) (*Gate, error) {
 		reg: cfg.Registry, scope: cfg.Scope, audit: cfg.Audit, redactor: red,
 		vantage: cfg.Vantage, dnsInputs: cfg.DNSInputs, webInputs: cfg.WebInputs,
 		deadline: cfg.Deadline, getenv: cfg.Getenv,
-		windows: cfg.Windows, mailboxApprovals: cfg.MailboxApprovals, prior: cfg.Prior, rules: rulesFingerprint(cfg.Version, cfg.RedactExtra),
+		gcpQuota: maps.Clone(cfg.QuotaProjects),
+		windows:  cfg.Windows, mailboxApprovals: cfg.MailboxApprovals, prior: cfg.Prior, rules: rulesFingerprint(cfg.Version, cfg.RedactExtra),
 		session: cfg.Session, kept: map[string]*Response{}, observations: map[string]Observation{}, reused: map[string]bool{},
 		ua:         UserAgent(cfg.Version),
 		dial:       (&net.Dialer{}).DialContext,

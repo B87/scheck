@@ -467,6 +467,11 @@ func (s *sending) roundTrip(ctx context.Context) (Result, *retry) {
 	if a.cred != nil && a.cred.header != "" {
 		req.Header.Set(a.cred.header, a.cred.value)
 	}
+	// Only a GCP read's admitted quota_project (attachGCP); never the
+	// token exchange, which carries no such credential.
+	if a.cred != nil && a.cred.quota != "" && a.b.op.Auth == GCPADC && s.r.exchange == nil {
+		req.Header.Set("X-Goog-User-Project", a.cred.quota)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return s.failed(err, true, nil)

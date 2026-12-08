@@ -543,6 +543,17 @@ func (r *run) gateFor(ctx context.Context) (*gate.Gate, error) {
 	cfg := gate.Config{Registry: reg, Scope: r.webScope, RedactExtra: r.res.RedactExtra(),
 		Audit: policy.NewAudit(r.auditFile), Version: r.o.Version, Session: 1, Vantage: r.o.Vantage,
 		DNSInputs: mailInputs(r.res), WebInputs: intentInputs(r.res)}
+	// A cloud root's quota_project, validated at intake to be under that
+	// root and not excluded; the gate attaches it only once its own session
+	// admits the project (docs/spec/gcp-collector.md, "Credentials").
+	for _, a := range r.res.Assets {
+		if a.Kind == KindCloud && a.QuotaProject != "" && a.Root == a.ID {
+			if cfg.QuotaProjects == nil {
+				cfg.QuotaProjects = map[string]string{}
+			}
+			cfg.QuotaProjects[a.ID] = a.QuotaProject
+		}
+	}
 	if p := r.o.Resume; p != nil {
 		cfg.Prior, cfg.Session = r.freshRequests(p.Requests), len(r.manifest.Sessions)
 	}

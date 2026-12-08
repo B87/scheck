@@ -87,6 +87,12 @@ type gcpFake struct {
 	api    *server
 	reply  func(r *http.Request) (int, string)
 	tokens int
+	// quota is the X-Goog-User-Project the fake accepts, "" for none;
+	// quotas records each request's header, "" when absent.
+	quota  string
+	quotas []string
+	// tokenQuota says the token endpoint was sent a quota header.
+	tokenQuota bool
 }
 
 func newGCPWorld(t *testing.T, roots ...string) (*world, *gcpFake) {
@@ -99,6 +105,7 @@ func newGCPWorld(t *testing.T, roots ...string) (*world, *gcpFake) {
 		_ = r.ParseForm()
 		f.mu.Lock()
 		f.forms = append(f.forms, r.PostForm)
+		f.tokenQuota = f.tokenQuota || r.Header.Get("X-Goog-User-Project") != ""
 		f.tokens++
 		n := f.tokens
 		f.mu.Unlock()
@@ -111,13 +118,18 @@ func newGCPWorld(t *testing.T, roots ...string) (*world, *gcpFake) {
 		if r.Method == http.MethodPost {
 			f.posts = append(f.posts, r.URL.Path+" "+string(body))
 		}
-		reply := f.reply
+		f.quotas = append(f.quotas, r.Header.Get("X-Goog-User-Project"))
+		reply, quota := f.reply, f.quota
 		f.mu.Unlock()
-		// The one POST Google Cloud takes from scheck is the policy read,
-		// with its literal body; every other request is a GET with none.
-		post := r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, ":getIamPolicy") && string(body) == `{"options":{"requestedPolicyVersion":3}}` && r.Header.Get("Content-Type") == "application/json"
+		// The two POSTs Google Cloud takes from scheck are the policy read
+		// and the credential check, each with its literal body; every
+		// other request is a GET with none.
+		post := r.Method == http.MethodPost && r.Header.Get("Content-Type") == "application/json" &&
+			(strings.HasSuffix(r.URL.Path, ":getIamPolicy") && string(body) == `{"options":{"requestedPolicyVersion":3}}` ||
+				strings.HasSuffix(r.URL.Path, ":testIamPermissions") && string(body) == postClasses[TestIAMPermissions].body)
 		get := r.Method == http.MethodGet && len(body) == 0
-		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer gcp-access-token-") || !post && !get || r.Header.Get("X-Goog-User-Project") != "" {
+		// A quota header is a refusal unless the test declared that one.
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer gcp-access-token-") || !post && !get || r.Header.Get("X-Goog-User-Project") != quota {
 			jsonReply(401, `{}`)(rw, r)
 			return
 		}

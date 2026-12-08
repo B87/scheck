@@ -40,6 +40,9 @@ const (
 	gcpProjectIAMURL      = "https://cloudresourcemanager.googleapis.com/v3/projects/{project}:getIamPolicy"
 	gcpFolderIAMURL       = "https://cloudresourcemanager.googleapis.com/v3/folders/{folder}:getIamPolicy"
 	gcpOrganizationIAMURL = "https://cloudresourcemanager.googleapis.com/v3/organizations/{organization}:getIamPolicy"
+	// gcpCredentialTestURL is the credential check, the second reviewed
+	// read-only POST class (TestIAMPermissions), on a project only.
+	gcpCredentialTestURL = "https://cloudresourcemanager.googleapis.com/v3/projects/{project}:testIamPermissions" //nolint:gosec // a URL template, not a credential
 	// gcpAccountsURL lists a project's service accounts, which admit the
 	// key list's email; gcpKeysURL lists one account's user-managed keys.
 	gcpAccountsURL = "https://iam.googleapis.com/v1/projects/{project}/serviceAccounts?pageSize=100&pageToken={page_token}"
@@ -99,6 +102,8 @@ var (
 // session per cloud root. stop is a failure every later GCP read of the
 // session repeats: the quota or consumer project refused the reads.
 type gcpState struct {
+	// gcpQuota is each cloud root's declared quota project (Config).
+	gcpQuota    map[string]string
 	gcpKey      *googleKey
 	gcpEnv      string
 	gcpKeyError string
@@ -214,7 +219,7 @@ func (c *compiled) gcpResource(name string) bool {
 }
 
 // checkGCPOp holds a GCP op to the shape the binding admits: a GET of a
-// declared Google Cloud host, or a getIamPolicy POST of the reviewed class,
+// declared Google Cloud host, or a POST of one of the two reviewed classes,
 // with typed project, organization, parent, folder and service-account
 // parameters, a project or organization subject, the cursor as its only
 // other parameter, and a list the gate knows: a walk of the hierarchy or a
@@ -236,7 +241,7 @@ func (c *compiled) checkGCPOp() error {
 		}
 		return nil
 	}
-	method := c.Method == GET && c.Post == "" || c.Method == POST && c.Post == GetIAMPolicy
+	method := c.Method == GET && c.Post == "" || c.Method == POST && (c.Post == GetIAMPolicy || c.Post == TestIAMPermissions)
 	if c.Provider != "gcp" || !method || c.Class != Read || c.Level != Observe || c.Surface != WorkspaceBaseline ||
 		c.UserIdentity != nil || c.WorkflowYAML || c.GitHubMetadata || c.PreserveMalformed || c.Signature != nil ||
 		len(c.Accept) != 1 || c.Accept[0] != "application/json" || c.MaxBytes <= 0 || c.MaxBytes > 1<<20 {
@@ -300,7 +305,12 @@ func (c *compiled) checkGCPOp() error {
 		// The class's URLs are checked in checkDeclaration; a policy read
 		// is one object, kept to its fields.
 		if c.List != nil || len(u.Query()) != 0 || len(c.Keep) == 0 {
-			return errors.New("a getIamPolicy read is one object with kept fields and no query")
+			return errors.New("a getIamPolicy or testIamPermissions read is one object with kept fields and no query")
+		}
+		// The credential check keeps the permissions held and nothing
+		// else (docs/spec/gcp-collector.md, "Reads and projections").
+		if c.Post == TestIAMPermissions && (len(c.Keep) != 1 || c.Keep[0] != "permissions" || c.Subject != gcpPrefix+"{project}") {
+			return errors.New("the credential check keeps only permissions, of a project")
 		}
 		return nil
 	}
@@ -578,12 +588,38 @@ func (g *Gate) attachGCP(ctx context.Context, p *pending) *halt {
 		}
 		s.accounts[p.b.params["project"]] = map[string]bool{}
 	}
-	// No x-goog-user-project header is sent: it is sent only for
-	// assets.<cloud root>.quota_project, which arrives in step 5; the
+	p.cred = s.credential
+	// The x-goog-user-project header is sent only for the root's declared
+	// quota_project, and only once this session admits that project: a
+	// project root's own project, or a project the organization's walk
+	// returned and kept (so not excluded) and that is active. The
 	// credential file's quota_project_id is never used
 	// (docs/spec/gcp-collector.md, "Credentials").
-	p.cred = s.credential
+	if q := s.quotaProject(g.gcpQuota[p.r.Asset]); q != "" {
+		c := *s.credential
+		c.quota = q
+		p.cred = &c
+		p.e.QuotaProject = q
+	}
 	return nil
+}
+
+// quotaProject is the declared quota project when the session admits it,
+// else "": under an organization root, not before the walk returned it.
+func (s *gcpSession) quotaProject(declared string) string {
+	switch {
+	case declared == "" || !gcpProjectRE.MatchString(declared):
+		return ""
+	case !s.org:
+		if declared != s.root {
+			return ""
+		}
+		return declared
+	}
+	if pr, ok := s.projects[declared]; ok && pr.state == "ACTIVE" {
+		return declared
+	}
+	return ""
 }
 
 // admit decides the request's project and parent against the binding: a
@@ -886,6 +922,11 @@ func gcpPermission(op string) string {
 		"gcp.logging_sinks":        "logging.sinks.list",
 		"gcp.logging_exclusions":   "logging.exclusions.list",
 		"gcp.org_policy_pap":       "orgpolicy.policies.get",
+		// testIamPermissions needs no permission of its own; Google refuses
+		// it on a project the credential cannot see at all, which Browser
+		// grants (unconfirmed live: docs/spec/gcp-collector.md,
+		// "Verification").
+		"gcp.credential_test": "resourcemanager.projects.get",
 	}[op]; ok {
 		return p
 	}

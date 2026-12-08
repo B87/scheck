@@ -247,9 +247,18 @@ stores and backups, and Logging. Many of these abstain until Google's handling o
 fields is pinned: `unavailable:gcp_evidence`, `unavailable:public_access_prevention` (the
 organization policy was not read; it needs `roles/orgpolicy.policyViewer`),
 `unavailable:object_acls` and `unavailable:filter_not_recognized` are "not checked", never
-"fine". `identity.unexpected_admin` always abstains on a cloud root
-(`unavailable:admins_not_declared`: expected administrators cannot be declared for one yet),
-and the people rules never say "nobody" over a root where a policy was not read whole, a
+"fine". `identity.unexpected_admin` abstains `unavailable:admins_not_declared` where
+`access.admins` has no entry for the cloud root or project (the readout then lists who holds
+Owner and Editor, and does not say whether they should); `people[].google` carries a personal
+Google account's address so a `user:` member can be attributed. Before the reads, scheck tests
+the credential with `testIamPermissions` for each project it reads (the first 100) against a
+fixed list of 14 write and data-read permissions: relay a `gcp_credential_warning` (Google says
+the credential holds some of them; scheck sent only its declared reads) and a `gcp_credential`
+note (none observed, or not determined) as unranked notes in the header, never a finding and
+never "read-only", and suggest a dedicated credential holding only Security Reviewer and
+Browser. A `quota_project` is a scope decision for the human operator to write; an agent never
+adds one. `data.backups[].resource` and `intent.exposed_on_purpose[].resource` name a bucket as
+`gcp:<project>/buckets/<name>`. The people rules never say "nobody" over a root where a policy was not read whole, a
 project was excluded or not reached, or a member of a kind scheck does not recognise (a
 federated `principal://` identity) holds a role. A declared project its organization does
 not hold is `unavailable:not_in_organization` (exit 2).

@@ -144,6 +144,9 @@ type Evidence struct {
 	// that ended it.
 	Cut   string `json:"cut,omitempty"`
 	Notes []Note `json:"notes"`
+	// Credential is the credential check Recon sent after the bind and the
+	// walk (docs/spec/gcp-collector.md, "The credential check").
+	Credential *CredentialCheck `json:"credential,omitempty"`
 	// Check is what Check read of the root's selected projects: nil until
 	// Check runs (docs/spec/gcp-collector.md, "The shape of a run").
 	Check *Checked `json:"check,omitempty"`
@@ -156,6 +159,11 @@ type Evidence struct {
 // Reads are every request the collector made, in order.
 func (e Evidence) Reads() []Read {
 	out := append([]Read{e.Binding.Read}, e.Walk...)
+	if e.Credential != nil {
+		for _, p := range e.Credential.Projects {
+			out = append(out, p.Read)
+		}
+	}
 	if e.Check != nil {
 		out = append(out, e.Check.reads()...)
 	}
@@ -372,11 +380,11 @@ func (e *Evidence) finish() {
 		return
 	}
 	who := b.Who()
-	scopes := "Returned credential permissions are unknown"
+	scopes := "Google did not return the token's scopes"
 	if b.ScopesKnown {
 		scopes = "Google returned the token's scopes as " + strings.Join(b.Scopes, ", ")
 	}
-	note("Read as " + who + ". " + scopes + "; effective permissions were not tested.")
+	note("Read as " + who + ". " + scopes + ". A token with the cloud-platform scope can do more than scheck sends; the credential note says which of the write permissions scheck tested it holds.")
 	if b.Organization == "" {
 		if b.State != "ACTIVE" {
 			note("The project's state is " + b.State + ", so nothing in it is read.")

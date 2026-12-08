@@ -391,10 +391,8 @@ func exemptions(e Evidence, asset string, c Context, lv levels) []finding.Judgme
 				Excerpt: fmt.Sprintf("%s is exempted from %s audit logs for %s on %s.", who, strings.Join(types[k], " and "), service, p.Level)})
 		}
 	}
+	// lv.gaps carries a project root's inherited gap (levelsOf).
 	gaps := slices.Clone(lv.gaps)
-	if b := e.Binding; b.Organization == "" && b.Parent != "none" {
-		gaps = append(gaps, gap{reasonInherited, "The audit configuration of the folder or organization above " + b.Project + " was not read."})
-	}
 	switch {
 	case len(gaps) > 0:
 		out = append(out, gapJudgment(IDAuditExemptedMember, asset, lv, gaps))

@@ -45,7 +45,9 @@ type fakeGoogle struct {
 	key   string
 	mu    sync.Mutex
 	paths []string
-	reply func(*http.Request) (int, string)
+	// quotas are the X-Goog-User-Project headers sent, "" when absent.
+	quotas []string
+	reply  func(*http.Request) (int, string)
 }
 
 func (f *fakeGoogle) seen() []string {
@@ -88,6 +90,7 @@ func gcpRun(t *testing.T, raw string, f *fakeGoogle) (*Outcome, *RunDir) {
 		}
 		f.mu.Lock()
 		f.paths = append(f.paths, r.URL.Path+"?"+r.URL.RawQuery)
+		f.quotas = append(f.quotas, r.Header.Get("X-Goog-User-Project"))
 		f.mu.Unlock()
 		if r.Header.Get("Authorization") != "Bearer "+gcpAccessSeed {
 			w.WriteHeader(401)
@@ -195,7 +198,7 @@ func TestReconBindsAGCPProjectRoot(t *testing.T) {
 		return 404, `{}`
 	}}
 	out, dir := gcpRun(t, gcpProjectFile, f)
-	if got := strings.Join(f.seen(), " "); got != "/v3/projects/example-prod? /v3/projects/example-prod:getIamPolicy? /v1/projects/example-prod/serviceAccounts?pageSize=100"+
+	if got := strings.Join(f.seen(), " "); got != "/v3/projects/example-prod? /v3/projects/example-prod:testIamPermissions? /v3/projects/example-prod:getIamPolicy? /v1/projects/example-prod/serviceAccounts?pageSize=100"+
 		" /storage/v1/b?maxResults=100&project=example-prod&projection=full"+
 		" /compute/v1/projects/example-prod/global/firewalls?maxResults=500 /compute/v1/projects/example-prod/aggregated/instances?maxResults=100&returnPartialSuccess=true"+
 		" /compute/v1/projects/example-prod/aggregated/forwardingRules?maxResults=500&returnPartialSuccess=true /v1/projects/example-prod/instances?"+
@@ -288,10 +291,11 @@ func TestReconWalksAGCPOrganization(t *testing.T) {
 		return 404, `{}`
 	}}
 	out, dir := gcpRun(t, gcpOrgFile, f)
-	// The walk's seven reads, then Check: the organization's and the
-	// folder's policies, and each project's policy, account list, bucket
-	// list, four network and database lists and two logging lists.
-	if got := f.seen(); len(got) != 36 {
+	// The walk's seven reads and the credential check of each of the
+	// three projects, then Check: the organization's and the folder's
+	// policies, and each project's policy, account list, bucket list, four
+	// network and database lists and two logging lists.
+	if got := f.seen(); len(got) != 39 {
 		t.Fatalf("sent %v", got)
 	}
 	for _, p := range f.seen() {
@@ -368,5 +372,77 @@ func TestAGCPServiceAccountEmailIsRedacted(t *testing.T) {
 	}
 	if !strings.Contains(string(rep), "a service account (its address redacted)") || strings.Contains(string(rep), "a user credential") {
 		t.Fatalf("the redacted service account is not worded as one: %s", rep)
+	}
+}
+
+// Step 5 end to end: the credential check in Recon gives the unranked
+// warning in the report's header, the declared quota project is the only
+// X-Goog-User-Project sent, and access.admins by cloud root with a google
+// address decides identity.unexpected_admin.
+func TestGCPStep5Declarations(t *testing.T) {
+	f := &fakeGoogle{reply: func(r *http.Request) (int, string) {
+		switch {
+		case r.URL.Path == "/v3/projects/example-prod":
+			return 200, `{"name":"projects/111","projectId":"example-prod","state":"ACTIVE","parent":"organizations/1"}`
+		case strings.HasSuffix(r.URL.Path, ":testIamPermissions"):
+			return 200, `{"permissions":["storage.objects.get","resourcemanager.projects.setIamPolicy"]}`
+		case strings.HasSuffix(r.URL.Path, ":getIamPolicy"):
+			return 200, `{"bindings":[{"role":"roles/owner","members":["user:dani@example.com","user:bob.dev@gmail.com"]}]}`
+		}
+		return 404, `{}`
+	}}
+	file := gcpProjectFile + `assets:
+  prod:
+    cloud: gcp:example-prod
+    quota_project: example-prod
+people:
+  dani: {kind: employee, workspace: [dani@example.com]}
+  bob: {kind: contractor, google: [bob.dev@gmail.com]}
+access:
+  admins:
+    prod: [dani]
+`
+	out, dir := gcpRun(t, file, f)
+	for i, q := range f.quotas {
+		if q != "example-prod" {
+			t.Fatalf("request %s carried quota %q", f.paths[i], q)
+		}
+	}
+	var warning string
+	for _, n := range out.Report.Notes {
+		if n.Kind == "gcp_credential_warning" {
+			warning = n.Detail
+		}
+		if n.Kind == "gcp_credential" {
+			t.Fatalf("both credential notes: %s", n.Detail)
+		}
+	}
+	if !strings.Contains(warning, "example-prod: resourcemanager.projects.setIamPolicy, storage.objects.get") || !strings.Contains(warning, "In example-prod this credential can read the data in buckets or secrets; scheck did not") {
+		t.Fatal(warning)
+	}
+	var text strings.Builder
+	if err := ereport.WriteText(&text, out.Report, ereport.Options{Width: 200}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text.String(), "Warning        cloud:gcp:example-prod: Google Cloud assessment credential") {
+		t.Fatal(text.String())
+	}
+	for _, f := range out.Report.Findings {
+		if f.ID == "gcp.credential_warning" || f.ID == "gcp_credential_warning" {
+			t.Fatal("the credential note became a finding")
+		}
+	}
+	unexpected := map[string]bool{}
+	for _, f := range out.Report.Findings {
+		if f.ID == "identity.unexpected_admin" {
+			unexpected[f.Subject.Key] = true
+		}
+	}
+	if !unexpected["bob.dev@gmail.com"] || unexpected["dani@example.com"] {
+		t.Fatalf("unexpected admins %v", unexpected)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir.Path, "audit.jsonl"))
+	if !strings.Contains(string(b), `"quota_project":"example-prod"`) {
+		t.Fatal("the audit log does not record the quota project")
 	}
 }

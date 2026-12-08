@@ -28,6 +28,20 @@ func (r *run) collectGCP(ctx context.Context, a ResolvedAsset, ra ReconAsset) Re
 	}
 	r.o.Log("recon: %s (%s)", a.Name, a.ID)
 	ev := gcp.CollectInventory(ctx, g, gcp.Target{Asset: a.ID, Stage: "recon"})
+	// The credential check, once the bind and the walk are done, for the
+	// projects in Plan's order: an unranked note, like GitHub's
+	// (docs/spec/gcp-collector.md, "The credential check").
+	if ev.Binding.Bound() {
+		ev = gcp.CheckCredential(ctx, g, gcp.Target{Asset: a.ID, Stage: "recon"}, ev, gcp.Select(ev, a.ID, r.gcpView(a)))
+		note := gcp.CredentialNote(ev, a.ID)
+		ev.Notes = append(ev.Notes, note)
+		if q, ok := gcp.QuotaNote(ev, a.ID, a.QuotaProject); ok {
+			ev.Notes = append(ev.Notes, q)
+		}
+		if note.Kind == "gcp_credential_warning" {
+			r.o.Log("warning: %s", note.Detail)
+		}
+	}
 	ra.GCP = &ev
 	o := ev.Outcome()
 	ra.Status, ra.Detail = StatusCollected, o.Detail
@@ -129,15 +143,35 @@ func (r *run) checkGCP(ctx context.Context, doc *CheckDoc) error {
 }
 
 // gcpView is what the engagement file tells the GCP collector about a
-// root: its people by Workspace address, its expected administrators
-// (none can be declared for a cloud root before G1 step 5), the projects
-// under it declared as assets, and those data.matters_most names.
+// root: its people by Workspace and Google address, its expected
+// administrators (access.admins by cloud root), the projects under it
+// declared as assets, and those data.matters_most names.
 func (r *run) gcpView(a ResolvedAsset) gcp.Context {
 	view := gcp.Context{Zone: r.zone, Declared: map[string]string{}}
+	// access.admins by cloud root: the root's own entry, and under an
+	// organization root each project root's own, which wins for the roles
+	// on that project. A project root without an entry does not borrow an
+	// organization's: its binding does not say which organization holds it
+	// (docs/spec/gcp-collector.md, "As built in step 5").
 	view.ExpectedAdmins, view.AdminsDeclared = r.res.AdminsFor(a.ID)
+	if a.cloudOrg() {
+		for _, root := range r.res.Roots {
+			if root.Kind != KindCloud || root.cloudOrg() || !Under(root, a.Ref) {
+				continue
+			}
+			if list, ok := r.res.AdminsFor(root.ID); ok {
+				if view.ProjectAdmins == nil {
+					view.ProjectAdmins = map[string][]string{}
+				}
+				view.ProjectAdmins[strings.TrimPrefix(root.ID, "cloud:gcp:")] = list
+			}
+		}
+	}
+	// A user: member is attributed over people[].workspace and
+	// people[].google together.
 	for _, handle := range sortedKeys(r.res.People) {
 		p := r.res.People[handle]
-		view.People = append(view.People, gcp.Person{Handle: handle, Addresses: p.Workspace, Kind: p.Kind})
+		view.People = append(view.People, gcp.Person{Handle: handle, Addresses: slices.Concat(p.Workspace, p.Google), Kind: p.Kind})
 	}
 	for i, b := range r.res.Data.Backups {
 		where := b.Where

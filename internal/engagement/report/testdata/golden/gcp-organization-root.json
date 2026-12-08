@@ -378,11 +378,11 @@
               "reason": "unavailable:group_members"
             },
             {
-              "detail": "Who is expected to hold Owner or Editor cannot be declared for a cloud root in this version.",
+              "detail": "access.admins has no entry for gcp:organizations/123456789012, so who is expected to hold Owner or Editor there was not declared.",
               "reason": "unavailable:admins_not_declared"
             },
             {
-              "detail": "No people entry gives a Workspace address, so whose an Owner or Editor account is cannot be said.",
+              "detail": "No people entry gives a Workspace or Google address, so whose an Owner or Editor account is cannot be said.",
               "reason": "unavailable:people_not_declared"
             },
             {
@@ -390,7 +390,7 @@
               "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy"
             },
             {
-              "detail": "Checked: Owner and Editor held by people, groups and domains on the organization and 3 projects, attributed by the Workspace addresses under people. Not checked: the members of groups; who is expected to hold Owner or Editor cannot be declared for a cloud root in this version",
+              "detail": "Checked: Owner and Editor held by people, groups and domains on the organization and 3 projects, attributed by the Workspace and Google addresses under people, against who access.admins says should hold them. Not checked: the members of groups",
               "reason": "no_rule"
             }
           ],
@@ -485,7 +485,7 @@
           "reason": "unavailable:hierarchical_firewall"
         },
         {
-          "detail": "GCP disk snapshots and images anyone can read remains unassessed",
+          "detail": "GCP disk snapshots and images anyone can read remains unassessed; virtual machines' contents were not read unless the VM is also a host you listed; projects outside your roots were not read",
           "reason": "no_rule"
         },
         {
@@ -1274,13 +1274,18 @@
   ],
   "notes": [
     {
-      "detail": "Read as a user credential (application default credentials). Returned credential permissions are unknown; effective permissions were not tested.",
+      "detail": "Read as a user credential (application default credentials). Google did not return the token's scopes. A token with the cloud-platform scope can do more than scheck sends; the credential note says which of the write permissions scheck tested it holds.",
       "kind": "gcp_inventory",
       "source": "cloud:gcp:organizations/123456789012"
     },
     {
       "detail": "Organization hierarchy read: projects 3; folders 1; excluded by your exclude entries 1. Check reads the IAM policies of the organization, its folders and each project, and each project's service accounts and keys, firewall rules, instances, forwarding rules, Cloud SQL instances, storage buckets and their policies, and log sinks and exclusions.",
       "kind": "gcp_inventory",
+      "source": "cloud:gcp:organizations/123456789012"
+    },
+    {
+      "detail": "Google Cloud assessment credential: whether it can change anything was not determined (example-team: the check was not answered (insufficient_permission:resourcemanager.projects.get)). scheck sent only its declared reads. Use a dedicated credential holding only Security Reviewer and Browser on the root, and delete any key made for this assessment when it ends.",
+      "kind": "gcp_credential",
       "source": "cloud:gcp:organizations/123456789012"
     },
     {

@@ -60,7 +60,8 @@ type world struct {
 	approvals []MailboxApproval
 	prior     map[string]*Response
 	ops       []Op
-	extra     []string // redact_extra
+	extra     []string          // redact_extra
+	quota     map[string]string // quota_project, by cloud root
 	mu        sync.Mutex
 }
 
@@ -265,8 +266,9 @@ func (w *world) gate() *Gate {
 	g, err := New(Config{
 		Registry: reg, Scope: scope, RedactExtra: w.extra,
 		Audit: policy.NewAudit(w.audit), Deadline: w.deadline, Windows: w.windows, MailboxApprovals: w.approvals, Prior: w.prior, Version: "test",
-		Getenv: func(k string) string { return w.env[k] },
-		Net:    w.net(),
+		QuotaProjects: w.quota,
+		Getenv:        func(k string) string { return w.env[k] },
+		Net:           w.net(),
 	})
 	if err != nil {
 		w.t.Fatal(err)

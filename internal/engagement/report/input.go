@@ -92,6 +92,7 @@ const (
 	NoteContextWorkspaceDomain = "context_workspace_domain"
 	NoteContextDeploysTo       = "context_deploys_to"
 	NoteContextNotUsed         = "context_not_used"
+	NoteContextBackups         = "context_backups"
 )
 
 // ContextNote is one context note: no id, no severity, no exit effect.

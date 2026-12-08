@@ -58,7 +58,11 @@ names recognized beyond-read OAuth grants; `github_credential` describes exact
 supported read scopes or unknown write capability. These are unranked run notes,
 not findings, and affect no severity, acceptance, coverage or exit count. Effective
 permissions remain untested; missing grant evidence is never called read-only
-([github-collector.md](github-collector.md#principal-and-resume)). Resume
+([github-collector.md](github-collector.md#principal-and-resume)). A Google Cloud root's
+credential check is the same kind of note: `gcp_credential_warning` names the write and
+data-read permissions Google says the credential holds, `gcp_credential` says none was
+observed or that write capability was not determined, never "read-only"
+([gcp-collector.md](gcp-collector.md#the-credential-check)). Resume
 wording qualifies retained evidence by whether reuse was allowed; inventory notes
 identify reused observations by their original time and say current access was not
 validated. GitHub shortfalls refer to those notes instead of claiming nothing was
@@ -562,7 +566,7 @@ the target:
 | `unavailable:iam_condition` | the role is granted with a condition scheck does not interpret |
 | `unavailable:group_members` | the role is held by a group, and the group's members are not read in this version |
 | `unavailable:inherited_policy_not_read` | roles granted on the folder or organization above the project were not read; someone may hold Owner there |
-| `unavailable:admins_not_declared` | who is expected to administer a cloud root cannot be declared in this version, so an expected administrator cannot be told from an unexpected one |
+| `unavailable:admins_not_declared` | `access.admins` names nobody for this cloud root or project, so an expected administrator cannot be told from an unexpected one |
 | `unavailable:people_not_declared` | no people entry names this account, or gives the details this check needs |
 | `unavailable:instance_status` | an instance's state (running or stopped) was not returned or not recognized |
 | `unavailable:shared_vpc_host` | instances use a network of a project this root does not read, whose firewall rules were not read |
@@ -704,14 +708,19 @@ that SSH accepts moved left in step 3b (`accounts.empty_password_remote`); the H
 keeps `hosts.ssh_match` for the two things that rule does not read. Release markers for the other items live in
 `ROADMAP.md`, not here.
 
-**Cloud configuration, data stores and logging from 0.0.3 G1** (designed 2026-12-08, not
-built; an item moves left at the step whose rule lands, steps 2 to 4 of
-[ROADMAP.md](../ROADMAP.md) "G1", and the ids of new items are assigned in
-`internal/engagement/report/fixed.go` then). The GCP collector words each cloud asset's
+**Cloud configuration, data stores and logging from 0.0.3 G1** (designed 2026-12-08, built
+in steps 1 to 5 of [ROADMAP.md](../ROADMAP.md) "G1"; an item moves left at the step whose
+rule lands, and the ids of new items are assigned in `internal/engagement/report/fixed.go`
+then). *Not built:* the not-judged items listed below beyond the organization policies are
+not on the fixed list yet, since it prints in every report and the other goldens would
+change; they are carried in the roadmap. The two lines that always print under a cloud root
+(virtual machines' contents, and projects outside the roots) are part of the cloud row's
+reason, as the report has no list of "Not checked" lines fed by a plan. The GCP collector words each cloud asset's
 coverage as a plan per area ([gcp-collector.md](gcp-collector.md#reporting-and-coverage)),
 read like every collector's plan; which areas a plan feeds comes from the asset's plan,
-not from the collector's name. Until it lands, the Cloud configuration row reads
-`collector_not_built` as the table says.
+not from the collector's name. The table's Cloud configuration row
+(`collector_not_built`) is the row of a report with no cloud root; a root the GCP collector read
+is marked from its plan.
 
 - *Cloud configuration* judges buckets and access granted to anyone on a project, folder or
   organization, administrator roles held by service accounts, user-managed service account
@@ -1010,8 +1019,8 @@ context").
 **Context notes** (built, E9 step 5b). A note that a declaration
 reached nothing or that the evidence contradicts one ([engagement.md](engagement.md),
 "Context notes") prints under "Notes for the readout" as "*source*: *detail*" and in `notes` in JSON
-as `{kind, source, detail}`, `kind` one of `context_workspace_domain`, `context_deploys_to`
-and `context_not_used`. It has no id, no severity and no effect on the exit code. A
+as `{kind, source, detail}`, `kind` one of `context_workspace_domain`, `context_deploys_to`,
+`context_not_used` and (0.0.3 G1 step 5) `context_backups`. It has no id, no severity and no effect on the exit code. A
 `context_not_used` note also goes onto its area's row as `context_notes` in JSON and
 prints under it as "  Note: *detail*"; a row with one is never folded into "Not
 requested". Whether the row is *not applicable* is decided by findings alone ("Coverage").

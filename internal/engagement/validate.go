@@ -495,6 +495,10 @@ func (v *validator) people() {
 		}{
 			{"workspace", p.Workspace, isAddress, "an address; write it as name@example.com"},
 			{"github", p.GitHub, isPeopleGitHubLogin, "a GitHub login (letters, digits and single hyphens, up to 39), optionally followed by [bot] for an App account"},
+			// google shares workspace's namespace: a cloud member is
+			// attributed over both, so one address belongs to one handle
+			// across them (docs/spec/engagement.md, "Cloud resources").
+			{"google", p.Google, isAddress, "an address; write it as name@gmail.com"},
 		} {
 			v.identifiers(key, handle, id.field, id.vals, id.ok, id.what, byIdent)
 		}
@@ -551,7 +555,11 @@ func (v *validator) identifiers(key, handle, field string, vals []string, ok fun
 			v.fail(k, "%q is not %s", val, what)
 			continue
 		}
-		ident := field + ":" + strings.ToLower(val)
+		ns := field
+		if field == "google" {
+			ns = "workspace"
+		}
+		ident := ns + ":" + strings.ToLower(val)
 		if other, dup := byIdent[ident]; dup {
 			if strings.HasPrefix(other, key+".") {
 				v.fail(k, "%s is listed twice", val)
@@ -707,6 +715,8 @@ func (v *validator) assetSettings(key string, r Ref, a Asset) {
 	only("ci", a.CI != "", KindRepo)
 	only("public", a.Public != nil, KindRepo)
 	only("checkout", a.Checkout != "", KindRepo)
+	only("quota_project", a.QuotaProject != "", KindCloud)
+	v.quotaProject(key+".quota_project", r, a.QuotaProject)
 	if a.Checkout != "" && !filepath.IsAbs(a.Checkout) {
 		v.fail(key+".checkout", "must be an absolute mirror path")
 	}
@@ -857,19 +867,41 @@ func (v *validator) resolveRef(key, ref string) (Ref, bool) {
 // writes one, or the canonical id of an asset under a root and no exclude,
 // as the report prints it for an asset found by discovery
 // (docs/spec/engagement.md, "Identity, references and validation").
-func (v *validator) acceptedAsset(key, ref string) {
+func (v *validator) acceptedAsset(key, ref string) (Ref, bool) {
 	if ref == "" || v.assets[ref].ID != "" || v.refs[ref].ID != "" {
-		v.resolveRef(key, ref)
-		return
+		return v.resolveRef(key, ref)
 	}
 	r, ok := ParseID(ref)
 	if !ok || v.rootOf(r) == nil {
 		v.fail(key, "%q is neither an assets name, a root as written under roots, nor the canonical id of an asset under a root", ref)
-		return
+		return Ref{}, false
 	}
 	if i := slices.IndexFunc(v.excludes, func(x Ref) bool { return Excludes(x, r) }); i >= 0 {
 		v.fail(key, "%s is excluded by %s, so nothing on it is read or accepted", r.ID, v.excludes[i].ID)
+		return Ref{}, false
 	}
+	return r, true
+}
+
+// adminsRef resolves an access.admins key: a SaaS tenant, or a cloud root
+// as written under roots (docs/spec/engagement.md, "Cloud resources"): the
+// people expected to hold Owner or Editor in that project or organization.
+func (v *validator) adminsRef(key, ref string) (string, bool) {
+	r, ok := v.resolveRef(key, ref)
+	if !ok {
+		return "", false
+	}
+	switch {
+	case r.Kind == KindSaaS:
+		return r.ID, true
+	case r.Kind == KindCloud && slices.ContainsFunc(v.roots, func(root Ref) bool { return root.ID == r.ID }):
+		return r.ID, true
+	case r.Kind == KindCloud:
+		v.fail(key, "%q is %s, which is not a cloud root: list who should hold Owner or Editor under the root it falls under, or list it under roots.cloud", ref, r.ID)
+	default:
+		v.fail(key, "%q is %s, neither a SaaS tenant nor a cloud root", ref, r.ID)
+	}
+	return "", false
 }
 
 // tenantRef resolves a reference that must name a SaaS tenant. It returns
@@ -891,7 +923,7 @@ func (v *validator) access() {
 	adminsOf := map[string]string{} // canonical tenant id -> the key that listed it
 	for _, tenant := range sortedKeys(v.f.Access.Admins) {
 		key := "access.admins." + tenant
-		id, ok := v.tenantRef(key, tenant)
+		id, ok := v.adminsRef(key, tenant)
 		if ok {
 			if first, dup := adminsOf[id]; dup {
 				v.fail(key, "names the same tenant as %s; list its admins once", first)
@@ -1122,10 +1154,11 @@ func (v *validator) intent() {
 	in := v.f.Intent
 	public := map[string]bool{}
 	for _, e := range in.ExposedOnPurpose {
-		if ref, err := parseURL(e.URL); err == nil {
+		if ref, err := parseURL(e.URL); err == nil && e.URL != "" {
 			public[ref.ID] = true
 		}
 	}
+	resources := map[string]int{}
 	for i, e := range in.NotExposed {
 		if ref, err := parseURL(e.URL); err == nil && public[ref.ID] {
 			v.fail(fmt.Sprintf("intent.not_exposed[%d].url", i), "the same URL is also declared exposed_on_purpose")
@@ -1137,7 +1170,22 @@ func (v *validator) intent() {
 	}{{"intent.exposed_on_purpose", in.ExposedOnPurpose}, {"intent.not_exposed", in.NotExposed}} {
 		for i, e := range list.entries {
 			key := fmt.Sprintf("%s[%d]", list.key, i)
-			if v.required(key+".url", e.URL) {
+			switch {
+			case e.Resource != "" && list.key == "intent.not_exposed":
+				// Nothing reads a cloud resource declared not exposed: the
+				// one GCP exposure finding fires on a public bucket whatever
+				// was declared.
+				v.fail(key+".resource", "only intent.exposed_on_purpose takes a cloud resource; a public bucket is reported whether or not it is declared not exposed, so remove this entry")
+			case e.Resource != "" && e.URL != "":
+				v.fail(key, "has both url and resource: an entry declares one URL or one cloud resource; split it in two")
+			case e.Resource != "":
+				v.exposedResource(key+".resource", e.Resource)
+				if first, dup := resources[e.Resource]; dup {
+					v.fail(key+".resource", "%s is already declared at %s[%d]", e.Resource, list.key, first)
+				}
+				resources[e.Resource] = i
+			}
+			if e.Resource == "" && v.required(key+".url", e.URL) {
 				if r, err := parseLocator(KindURL, e.URL); err != nil {
 					v.fail(key+".url", "%v", err)
 				} else if v.rootOf(r) == nil {
@@ -1153,6 +1201,7 @@ func (v *validator) intent() {
 	}
 	for i, a := range in.AcceptedRisks {
 		key := fmt.Sprintf("intent.accepted_risks[%d]", i)
+		asset, assetOK := v.acceptedAsset(key+".asset", a.Asset)
 		if v.required(key+".id", a.ID) {
 			if custom, ok := strings.CutPrefix(a.ID, "custom:"); ok {
 				if custom == "" {
@@ -1183,9 +1232,25 @@ func (v *validator) intent() {
 				if !gate.ValidBranchName(a.Subject) {
 					v.fail(key+".subject", "must name a supported case-sensitive branch")
 				}
+			default:
+				// A cloud subject, as the report prints it
+				// (docs/spec/gcp-collector.md, "Subjects").
+				if slices.Contains(cloudSubjectKinds, kind) {
+					if project, above, err := parseCloudSubject(kind, a.Subject); err != nil {
+						v.fail(key+".subject", "%s", err.Error())
+					} else {
+						v.cloudScope(key+".subject", project, above, "the "+words(kind))
+						// The subject lies in the asset the entry names; an
+						// asset that did not resolve has its own error.
+						if assetOK {
+							if err := cloudSubjectUnder(asset, a.Subject, project, above); err != nil {
+								v.fail(key+".subject", "%s", err.Error())
+							}
+						}
+					}
+				}
 			}
 		}
-		v.acceptedAsset(key+".asset", a.Asset)
 		v.required(key+".reason", a.Reason)
 		v.handle(key+".accepted_by", a.AcceptedBy)
 		v.acceptanceSpan(key, a.Date, a.Expires)
@@ -1381,13 +1446,19 @@ func tenantIdentifier(id string) (field, words string) {
 		return "workspace", "Workspace address"
 	case strings.HasPrefix(id, "saas:github:"):
 		return "github", "GitHub login"
+	case strings.HasPrefix(id, "cloud:"):
+		// A cloud member is attributed over workspace and google together.
+		return "cloud", "Workspace or google address"
 	}
 	return "", ""
 }
 
 func identifiersOf(p Person, field string) []string {
-	if field == "github" {
+	switch field {
+	case "github":
 		return p.GitHub
+	case "cloud":
+		return slices.Concat(p.Workspace, p.Google)
 	}
 	return p.Workspace
 }

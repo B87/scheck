@@ -99,7 +99,8 @@ func RuleIDs() []string {
 }
 
 // Person is a declared person as the IAM rules read them: a handle, the
-// addresses that attribute a user: member to them (people[].workspace),
+// addresses that attribute a user: member to them (people[].workspace and
+// people[].google together, docs/spec/engagement.md, "Cloud resources"),
 // and their kind.
 type Person struct {
 	Handle    string
@@ -112,10 +113,15 @@ type Context struct {
 	Zone   *time.Location
 	People []Person
 	// ExpectedAdmins are the handles access.admins lists for the root;
-	// AdminsDeclared says it has an entry. A cloud root cannot have one in
-	// this build: the declaration arrives in G1 step 5.
+	// AdminsDeclared says it has an entry.
 	ExpectedAdmins []string
 	AdminsDeclared bool
+	// ProjectAdmins are the access.admins entries of projects under an
+	// organization root that are roots of their own, by project id: a
+	// project's own entry wins over its organization's for the roles
+	// granted on that project (docs/spec/gcp-collector.md, "People with
+	// primitive roles").
+	ProjectAdmins map[string][]string
 	// Declared are the projects under an organization root the file
 	// declares as assets, by project id: the asset a judgment about that
 	// project belongs to.
@@ -130,6 +136,36 @@ type Context struct {
 	// gcp.backup_bucket_unprotected judges the buckets under the root, and
 	// Plan reads their projects first after data.matters_most.
 	BackupResources []BackupResource
+}
+
+// adminsDeclared says access.admins names anyone for this root: its own
+// entry, or a project's under it.
+func (c Context) adminsDeclared() bool { return c.AdminsDeclared || len(c.ProjectAdmins) > 0 }
+
+// expectedAt says whether access.admins declares who should hold Owner or
+// Editor on level, and whether handle is among them: a project's own
+// entry, else the root's.
+func (c Context) expectedAt(level, handle string) (declared, expected bool) {
+	if project, ok := strings.CutPrefix(level, "gcp:"); ok && !strings.Contains(project, "/") {
+		if list, own := c.ProjectAdmins[project]; own {
+			return true, slices.Contains(list, handle)
+		}
+	}
+	if !c.AdminsDeclared {
+		return false, false
+	}
+	return true, slices.Contains(c.ExpectedAdmins, handle)
+}
+
+// adminsKey names the access.admins entry that decides level, as the file
+// writes the root: gcp:<project> or gcp:organizations/<n>.
+func (c Context) adminsKey(level, root string) string {
+	if project, ok := strings.CutPrefix(level, "gcp:"); ok && !strings.Contains(project, "/") {
+		if _, own := c.ProjectAdmins[project]; own {
+			return level
+		}
+	}
+	return strings.TrimPrefix(root, "cloud:")
 }
 
 func (c Context) zone() *time.Location {
@@ -178,6 +214,9 @@ type levels struct {
 	// people rules may disprove over the root; with any, they fire on what
 	// was read and abstain for the rest, whoever fired.
 	gaps []gap
+	// unread are the gaps that are not one level's: parts of the root
+	// never read (a folder, a project cut, excluded or not walked).
+	unread []gap
 }
 
 // gap is one part of a root the people rules could not rule a holder out
@@ -210,6 +249,14 @@ func levelsOf(e Evidence) levels {
 		if e.Excluded > 0 {
 			add(reasonInventory, fmt.Sprintf("%s excluded by your exclude entries %s not read.", plural(e.Excluded, "project"), map[bool]string{true: "was", false: "were"}[e.Excluded == 1]))
 		}
+	} else if b := e.Binding; b.Parent != "none" {
+		// A project root under a folder or organization inherits roles and
+		// audit configuration granted above it, which are read only under an
+		// organization root (docs/spec/gcp-collector.md, "Roots and
+		// binding"). Nothing over the whole root is disproved: an Owner
+		// granted there would be unseen, and scheck diff would call an
+		// earlier finding fixed.
+		add(reasonInherited, "The policies and audit configuration of the folder or organization above "+b.Project+", which it inherits, were not read.")
 	}
 	for _, p := range c.Projects {
 		lv.all = append(lv.all, level{policy: p.Policy, project: p.ID})
@@ -228,7 +275,44 @@ func levelsOf(e Evidence) levels {
 		}
 	}
 	lv.gaps = append(lv.gaps, unread...)
+	lv.unread = unread
 	return lv
+}
+
+// unseen is the first part of the root where handle could hold Owner or
+// Editor unseen at a level whose deciding access.admins entry does not list
+// them: a level whose policy was not read whole, or a part never read that
+// the root's entry, or a project's own one not read whole, decides. A
+// disproval of identity.unexpected_admin would claim that level too.
+func (lv levels) unseen(c Context, handle string) (gap, bool) {
+	whole := map[string]bool{}
+	for _, l := range lv.all {
+		p := l.policy
+		if p.Read.answered() && p.Whole {
+			whole[p.Level] = true
+			continue
+		}
+		if _, expected := c.expectedAt(p.Level, handle); expected {
+			continue
+		}
+		if !p.Read.answered() {
+			return gap{readReason(p.Read), "The policy of " + p.Level + " was not read."}, true
+		}
+		return gap{reasonEvidence, "Part of the policy of " + p.Level + " was not recognized or was redacted."}, true
+	}
+	if len(lv.unread) == 0 {
+		return gap{}, false
+	}
+	listed := c.AdminsDeclared && slices.Contains(c.ExpectedAdmins, handle)
+	for project, list := range c.ProjectAdmins {
+		if !whole["gcp:"+project] && !slices.Contains(list, handle) {
+			listed = false
+		}
+	}
+	if listed {
+		return gap{}, false
+	}
+	return lv.unread[0], true
 }
 
 // peopleGaps are the gaps the people rules read: the root's, and each level
@@ -646,25 +730,12 @@ func identityJudgments(e Evidence, asset string, c Context, lv levels) []finding
 		if p != nil {
 			subject.Person = p.Handle
 		}
-		// unexpected_admin: against access.admins for the root.
+		// unexpected_admin: against the access.admins entry that decides
+		// each grant's level (a project's own, else the root's).
 		unexpected = true
-		j := mk(finding.IDIdentityUnexpectedAdmin)
-		j.Sources = []string{"access.admins"}
-		switch {
-		case !ok:
-			j.Reason = why
-		case !c.AdminsDeclared:
-			j.Reason = reasonAdminsUndeclared
-		case p == nil:
-			j.Reason = reasonPeopleUndeclared
-		case slices.Contains(c.ExpectedAdmins, p.Handle):
-			j.Verdict = disproved
-		default:
-			j.Verdict = fired
-		}
-		out = append(out, j)
+		out = append(out, unexpectedJudgment(mk(finding.IDIdentityUnexpectedAdmin), gs, p, ok, why, c, asset, lv))
 		// unattributed_admin: no people handle names the account.
-		j = mk(finding.IDIdentityUnattributedAdmin)
+		j := mk(finding.IDIdentityUnattributedAdmin)
 		j.Sources = []string{"people"}
 		switch {
 		case p != nil:
@@ -702,30 +773,106 @@ func identityJudgments(e Evidence, asset string, c Context, lv levels) []finding
 	// Over the whole root: a gap (a level not read whole, a project not
 	// read, a member scheck does not recognise holding Owner or Editor)
 	// abstains whoever fired; nobody holding, with no gap, disproves.
-	// identity.unexpected_admin never disproves here without access.admins
-	// for the root, which a cloud root cannot have in this build: its
-	// reason is admins_not_declared, before any gap's.
+	// identity.unexpected_admin never disproves here when access.admins
+	// names nobody for the root: its reason is admins_not_declared, before
+	// any gap's, as Plan said.
 	gaps := lv.peopleGaps()
+	var domains []string
+	for _, k := range slices.Sorted(maps.Keys(held)) {
+		if who[k].kind == memberDomain {
+			domains = append(domains, who[k].address)
+		}
+	}
+	// A whole domain holding a role has no identity.unexpected_admin of its
+	// own (a group has its own abstention), so with access.admins declared
+	// the root's abstention is given whoever else holds one: a user's
+	// disproval beside it must not leave the rule complete.
+	domainUnjudged := len(domains) > 0 && c.adminsDeclared()
 	for _, id := range []string{finding.IDIdentityUnexpectedAdmin, finding.IDIdentityUnattributedAdmin, finding.IDIdentityExternalAdmin} {
-		if len(held) > 0 && len(gaps) == 0 && (id != finding.IDIdentityUnexpectedAdmin || unexpected) {
+		if len(held) > 0 && len(gaps) == 0 && (id != finding.IDIdentityUnexpectedAdmin || unexpected && !domainUnjudged) {
 			continue
 		}
 		j := gapJudgment(id, asset, lv, gaps)
 		switch {
-		case id == finding.IDIdentityUnexpectedAdmin && !c.AdminsDeclared:
+		case id == finding.IDIdentityUnexpectedAdmin && !c.adminsDeclared():
 			// The missing declaration alone keeps it undecided; the gaps
 			// are the other ids' to name.
-			j.Reason, j.NotChecked = reasonAdminsUndeclared, []string{"Who is expected to hold Owner or Editor cannot be declared for a cloud root in this version."}
+			j.Reason, j.NotChecked = reasonAdminsUndeclared, []string{"access.admins has no entry for " + strings.TrimPrefix(asset, "cloud:") + ", so who is expected to hold Owner or Editor there was not declared."}
 		case id == finding.IDIdentityUnattributedAdmin && !peopleContext:
 			// Plan said it will not be judged without a people address;
 			// the report keeps to that even when nobody holds a role.
-			j.Reason, j.NotChecked = reasonPeopleUndeclared, []string{"No people entry gives a Workspace address, so whose an Owner or Editor account is cannot be said."}
+			j.Reason, j.NotChecked = reasonPeopleUndeclared, []string{"No people entry gives a Workspace or Google address, so whose an Owner or Editor account is cannot be said."}
+		case id == finding.IDIdentityUnexpectedAdmin && len(gaps) == 0 && len(domains) > 0:
+			// A whole domain holds the role: whether each account in it is
+			// expected cannot be said (identity.unattributed_admin fires on
+			// the domain).
+			j.Reason = reasonPeopleUndeclared
+			j.NotChecked = []string{"Every account in " + strings.Join(domains, ", ") + " holds Owner or Editor; which of them are expected was not judged."}
 		case len(gaps) == 0:
 			j.Verdict, j.Reason, j.Excerpt = disproved, "", "No person, group or domain holds Owner or Editor on a level read."
 		}
 		out = append(out, j)
 	}
 	return out
+}
+
+// unexpectedJudgment is identity.unexpected_admin for one attributed
+// holder: it fires on a grant that holds at a level whose access.admins
+// entry does not list the person; it is disproved only when every grant is
+// at a level whose entry lists them; a level with no entry, or a grant
+// whose condition scheck cannot settle at a level that does not list them,
+// leaves it undecided, and so does a level whose deciding entry does not
+// list them and whose policy was not read whole, or a part of the root
+// never read that such an entry decides: a grant there was not seen.
+func unexpectedJudgment(j finding.Judgment, gs []grant, p *Person, ok bool, why string, c Context, root string, lv levels) finding.Judgment {
+	j.Sources = []string{"access.admins"}
+	if p == nil {
+		if !c.adminsDeclared() {
+			j.Reason = reasonAdminsUndeclared
+		} else {
+			j.Reason = reasonPeopleUndeclared
+		}
+		return j
+	}
+	var unlisted, undeclared []string
+	var unsettled []grant
+	for _, g := range gs {
+		declared, expected := c.expectedAt(g.level, p.Handle)
+		switch {
+		case expected:
+		case g.act != activeNow:
+			// Held or not, it is at a level that does not list them: it
+			// keeps the rule from disproving.
+			unsettled = append(unsettled, g)
+		case !declared:
+			undeclared = append(undeclared, g.level)
+		default:
+			if key := c.adminsKey(g.level, root); !slices.Contains(unlisted, key) {
+				unlisted = append(unlisted, key)
+			}
+		}
+	}
+	switch {
+	case len(unlisted) > 0:
+		j.Verdict = fired
+		j.Excerpt += " access.admins for " + strings.Join(unlisted, " and ") + " does not list " + p.Handle + "."
+	case len(undeclared) > 0:
+		j.Reason = reasonAdminsUndeclared
+		j.NotChecked = []string{"access.admins has no entry deciding " + strings.Join(undeclared, ", ") + "."}
+	case !ok:
+		j.Reason = why
+	case len(unsettled) > 0:
+		_, j.Reason = settled(unsettled)
+	default:
+		if g, hidden := lv.unseen(c, p.Handle); hidden {
+			j.Reason = g.reason
+			j.NotChecked = []string{g.text + " access.admins does not list " + p.Handle + " there, so a role they hold there was not seen."}
+			return j
+		}
+		j.Verdict = disproved
+		j.Excerpt += " access.admins lists " + p.Handle + " for every level where the role is held."
+	}
+	return j
 }
 
 func policyReads(lv levels) []string {
@@ -887,9 +1034,28 @@ func Notes(e Evidence, asset string, c Context) []Note {
 	if len(groups) > 0 {
 		note("These groups hold Owner or Editor; their members are not read in this version: " + strings.Join(groups, "; ") + ".")
 	}
-	if !c.AdminsDeclared && len(people) > 0 {
-		root := strings.TrimPrefix(asset, "cloud:")
-		note("These accounts hold Owner or Editor in " + root + ": " + strings.Join(people, "; ") + ". Who is expected to hold them cannot be declared for a cloud root in this version, so none was judged expected or unexpected.")
+	root := strings.TrimPrefix(asset, "cloud:")
+	if !c.adminsDeclared() && len(people) > 0 {
+		note("These accounts hold Owner or Editor in " + root + ": " + strings.Join(people, "; ") + ". access.admins has no entry for " + root + ", so none was judged expected or unexpected; list who should hold them there.")
+	}
+	// A declared administrator who holds neither role on any level read is
+	// a readout line, not a finding (docs/spec/engagement.md, "Admins"),
+	// and only when every level was read whole and no group or whole domain
+	// holds either role: its members are not read, so the person may hold
+	// one through it.
+	through := slices.ContainsFunc(slices.Collect(maps.Keys(held)), func(k string) bool { return who[k].kind == memberGroup || who[k].kind == memberDomain })
+	if e.Check != nil && len(lv.peopleGaps()) == 0 && !through {
+		for _, handle := range c.ExpectedAdmins {
+			observed := false
+			for k := range held {
+				if p := c.person(who[k].address); p != nil && p.Handle == handle && who[k].kind == memberUser {
+					observed = true
+				}
+			}
+			if !observed {
+				note("Declared expected administrator " + handle + " (access.admins for " + root + ") was not observed holding Owner or Editor on a level read; this is not a finding.")
+			}
+		}
 	}
 	// The firewall rules' readout: a dormant rule, and one that reaches
 	// only stopped instances (docs/spec/gcp-collector.md, "Network").

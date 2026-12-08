@@ -41,7 +41,7 @@ func init() {
 		BaseSeverity: finding.SevHigh, Ceiling: finding.SevHigh, ReadsDeclarations: true,
 		CeilingWhy:  "capped at high: what the bucket holds was not read, so scheck cannot say what anyone can take from it.",
 		Impact:      "Anyone who knows or guesses the bucket name can read what it holds, without signing in. Bucket names are often guessable, and scanners try them.",
-		Remediation: finding.Remediation{Summary: "If the bucket is not meant to be public, remove `allUsers` and `allAuthenticatedUsers` from its permissions and turn on public access prevention. If it is meant to be public (a website, public downloads), declare it under `intent.exposed_on_purpose` and keep nothing else in it."}})
+		Remediation: finding.Remediation{Summary: "If the bucket is not meant to be public, remove `allUsers` and `allAuthenticatedUsers` from its permissions and turn on public access prevention. If it is meant to be public (a website, public downloads), declare it under `intent.exposed_on_purpose` with `resource: gcp:<project>/buckets/<bucket>`, an audience and a reason, and keep nothing else in it."}})
 	finding.Register(finding.Def{ID: IDBackupBucketUnprotected, Title: "The bucket you said holds backups can be emptied for good", Category: "integrity",
 		Area: finding.AreaData, Exposure: finding.NotExposure, Subject: "bucket", Judges: "declared backup buckets without versioning or a retention policy",
 		BaseSeverity: finding.SevMedium, Ceiling: finding.SevHigh, ReadsDeclarations: true,
@@ -696,4 +696,43 @@ func (e Evidence) DeclaredBucket(project, bucket string) (owned, known, listed, 
 		}
 	}
 	return owned, known, false, false
+}
+
+// BackupPlace is what Check saw of one declared backup bucket, for the
+// context note C4 (docs/spec/engagement.md, "Context notes"): Missing when
+// the project's bucket list was read whole without it; BesideDatabase when
+// the project's Cloud SQL list named an instance. Each rests on a list
+// seen; a list not read says nothing.
+type BackupPlace struct {
+	Index          int
+	Project, Name  string
+	Missing        bool
+	BesideDatabase bool
+}
+
+// BackupPlaces are the declared backup buckets in projects Check read
+// under this root.
+func BackupPlaces(e Evidence, c Context) []BackupPlace {
+	var out []BackupPlace
+	if e.Check == nil {
+		return nil
+	}
+	for _, br := range c.BackupResources {
+		if br.Kind != "buckets" {
+			continue
+		}
+		i := slices.IndexFunc(e.Check.Projects, func(p ProjectRead) bool { return p.ID == br.Project })
+		if i < 0 {
+			continue
+		}
+		p := e.Check.Projects[i]
+		place := BackupPlace{Index: br.Index, Project: br.Project, Name: br.Name}
+		listed := slices.ContainsFunc(p.Buckets.Items, func(b Bucket) bool { return b.Name == br.Name })
+		place.Missing = p.Buckets.Read() && p.Buckets.Complete && !listed
+		place.BesideDatabase = p.SQL.Read() && len(p.SQL.Items) > 0
+		if place.Missing || place.BesideDatabase {
+			out = append(out, place)
+		}
+	}
+	return out
 }

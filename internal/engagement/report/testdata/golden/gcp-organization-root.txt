@@ -1,6 +1,11 @@
 scheck engagement report: GCP review
 For Dani. Read 2026-12-08 12:00 to 12:01 (UTC). scheck test.
 Trigger        routine
+Credential     cloud:gcp:organizations/123456789012: Google Cloud assessment credential: whether it
+               can change anything was not determined (example-team: the check was not answered
+               (insufficient_permission:resourcemanager.projects.get)). scheck sent only its
+               declared reads. Use a dedicated credential holding only Security Reviewer and Browser
+               on the root, and delete any key made for this assessment when it ends.
 Method         rules only: a fixed checklist per asset type, no model, no hypotheses. Reading only:
                nothing was probed, scanned, exploited or changed. Not a penetration test.
 Authorization  none recorded. This run only read, with access you already hold; scheck requires a
@@ -38,14 +43,13 @@ COVERAGE
 Identity and access      checked in part
   1 of 1 asset read.
   The role is held by a group, and the group's members are not read in this version (GCP
-  administrator roles held by people (Owner and Editor)); who is expected to administer a cloud root
-  cannot be declared in this version, so an expected administrator cannot be told from an unexpected
-  one (GCP administrator roles held by people (Owner and Editor)); no people entry names this
-  account, or gives the details this check needs (GCP administrator roles held by people (Owner and
-  Editor)); the access scheck was given cannot read this; it needs
-  resourcemanager.folders.getIamPolicy, read-only where the provider offers it (GCP administrator
-  roles held by people (Owner and Editor); GCP personal Google accounts and projects outside an
-  organization).
+  administrator roles held by people (Owner and Editor)); access.admins names nobody for this cloud
+  root or project, so an expected administrator cannot be told from an unexpected one (GCP
+  administrator roles held by people (Owner and Editor)); no people entry names this account, or
+  gives the details this check needs (GCP administrator roles held by people (Owner and Editor));
+  the access scheck was given cannot read this; it needs resourcemanager.folders.getIamPolicy,
+  read-only where the provider offers it (GCP administrator roles held by people (Owner and Editor);
+  GCP personal Google accounts and projects outside an organization).
   Not judged in this version: sign-in through another identity provider (SSO), and that provider's
   2-step verification; which kind of 2-step verification people use (security key, app or text
   message); app passwords and other sign-ins that skip 2-step verification; service accounts allowed
@@ -66,7 +70,9 @@ Cloud configuration      checked in part
   internet); the organization's whole hierarchy, as read, does not hold this project.
   Google listed no Cloud SQL instance in 3 projects.
   Not judged in this version: organization-wide guardrails (organization policies). Also not judged
-  on the assets read: GCP disk snapshots and images anyone can read remains unassessed.
+  on the assets read: GCP disk snapshots and images anyone can read remains unassessed; virtual
+  machines' contents were not read unless the VM is also a host you listed; projects outside your
+  roots were not read.
 Data stores and backups  not checked
   2 of 3 assets read.
   The organization's whole hierarchy, as read, does not hold this project.
@@ -213,12 +219,18 @@ WHAT LEFT THIS MACHINE
 
 NOTES FOR THE READOUT
   cloud:gcp:organizations/123456789012: Read as a user credential (application default credentials).
-    Returned credential permissions are unknown; effective permissions were not tested.
+    Google did not return the token's scopes. A token with the cloud-platform scope can do more than
+    scheck sends; the credential note says which of the write permissions scheck tested it holds.
   cloud:gcp:organizations/123456789012: Organization hierarchy read: projects 3; folders 1; excluded
     by your exclude entries 1. Check reads the IAM policies of the organization, its folders and
     each project, and each project's service accounts and keys, firewall rules, instances,
     forwarding rules, Cloud SQL instances, storage buckets and their policies, and log sinks and
     exclusions.
+  cloud:gcp:organizations/123456789012: Google Cloud assessment credential: whether it can change
+    anything was not determined (example-team: the check was not answered
+    (insufficient_permission:resourcemanager.projects.get)). scheck sent only its declared reads.
+    Use a dedicated credential holding only Security Reviewer and Browser on the root, and delete
+    any key made for this assessment when it ends.
   cloud:gcp:organizations/123456789012: These groups hold Owner or Editor; their members are not
     read in this version: cloud-admins@example.com (roles/owner on gcp:organizations/123456789012).
 

@@ -96,7 +96,7 @@ stubbed to pass.
 | Mail | Which services send mail as each domain, with which DKIM selectors? | DKIM is read per declared selector, since DNS cannot list them; with no selector DKIM is *insufficient evidence*, not missing. SPF includes are compared with the senders. A domain listed under `mail.no_mail` must publish `v=spf1 -all` and DMARC `p=reject`. A domain root with neither a sender nor a `no_mail` entry is judged from the mail use it shows: a non-null MX record, or SPF that authorizes a sender, makes DMARC and SPF judged as for a sending domain; recognized complete MX and SPF evidence showing neither makes it judged as a domain that sends no mail; missing or invalid evidence leaves mail use unknown. The report says the operator did not say which. Comparing SPF with the senders, and DKIM, stay *insufficient evidence* for it. The severity of DMARC `p=none` depends on whether the domain sends |
 | People | Who are the admins and contractors, and the shared, service and break-glass accounts, with every Workspace address and GitHub login each uses? Everyone else is named from the stanza `--stop-after recon` prints, one account at a time ("People" below). | Every people rule matches by these identifiers ("People" below); the kind selects which rules apply; a contractor holding an admin role is a finding whether listed or not; a shared account names who uses it, so a leaver among them says to rotate it |
 | People | Who has left recently, and when? | An account of that person still active, or still holding an admin role or group-granted access, is a finding. A suspended account is correct offboarding |
-| Access | Who is expected to be a super admin (Workspace) or an owner (GitHub) in each tenant? | A super admin or owner not listed is a finding; a listed person who is not one is a note for the readout, not a finding; one who cannot be tied to a named person is a finding. Too many of them is a finding whatever is listed ("Admins") |
+| Access | Who is expected to be a super admin (Workspace) or an owner (GitHub) in each tenant? (Counts only entries for a SaaS tenant; a cloud root is `gcp_admins`, "The Google Cloud questions".) | A super admin or owner not listed is a finding; a listed person who is not one is a note for the readout, not a finding; one who cannot be tied to a named person is a finding. Too many of them is a finding whatever is listed ("Admins") |
 | Access | Which repositories deploy the live production environment, as opposed to a demo or a staging copy? | `deploys_to` is `production`, `staging` or `development`. `production` raises branch protection, workflow token, deploy key and `pull_request_target` findings on those repositories; from 0.0.3 G4 links them to the cloud project. The question does not ask which CI |
 | Access | In each tenant, who must use 2-step verification: every account (service and break-glass accounts included), only admins, some, none, or you do not know? For Google Workspace, a second factor that another sign-in service such as Okta or Microsoft Entra asks for counts; the next question asks about it. | Compared with the enforcement the tenant reports ("2-step verification"); a declared enforcement the API disproves raises the finding for it as a contradiction; `unknown` raises nothing and prints what scheck read |
 | Access | For a Google Workspace tenant declared `everyone` or `some`: does Google send people to another sign-in service, such as Okta or Microsoft Entra, instead of asking for their Google password? | `access.mfa[].sign_in`: `google`, `another_provider` or `unknown` ("2-step verification"). Asked only for a tenant with such an entry and no `sign_in`; yes and no are refused. The prompt says how to tell: open mail.google.com in a private window and type the work address; Google asking for the password is `google`, a jump to the company login page is `another_provider`. With `another_provider` a not-enforced unit ranks higher for contradicting `everyone` only when a super admin is among its accounts. Consumer `workspace.two_step_sign_in` (E6) |
@@ -179,16 +179,64 @@ The question is skipped, with no prompt printed, when the file already has
 are `severity.data_matters_most` (E9 step 1a), `plan.github_tier4` (E9 step 6a),
 `report.rank_tiebreak` (E2) and `report.matters_most_readout` (E9 step 9).
 
-**Questions planned for 0.0.3 G1** (step 5; decided 2026-12-08, wording is draft and is
-checked by the `client` subagent in interview mode before it is fixed). Each is asked only
-when the file names a `cloud` root, and each has a consumer owned by G1:
+**The Google Cloud questions** (built in 0.0.3 G1, step 5; decided 2026-12-08, slice `G1` in
+`MergedSlices`). Each is asked only when the file names a `cloud` root, and none contacts
+anything. The order is: `gcp_google` and `gcp_admins` right after `admins`, `gcp_public` right
+after `restricted`, `gcp_backups` right before `matters_most`. A question is skipped, with no
+prompt printed, when the file already answers it (`gcp_google`: any `people[].google`;
+`gcp_admins`: every cloud root has an `access.admins` entry, and it offers the roots without one;
+`gcp_backups`: any `data.backups`; `gcp_public`: any `exposed_on_purpose` entry with a
+`resource`). The `admins` question counts only entries for a SaaS tenant, and `exposed` only
+entries with a `url`. The prompts, verbatim:
 
-| Topic | Question (draft) | Consumed by |
+| Id | Writes | Consumed by |
 |---|---|---|
-| Access | "For each Google Cloud project or organization you listed, who should hold Owner or Editor? Name people from your list." | `access.admins[<cloud root>]`, read by the identity rules on the cloud asset (`identity.unexpected_admin`, `identity.unattributed_admin`, `identity.external_admin`). Without it they abstain, and the readout lists who holds Owner and Editor |
-| People | "Does anyone use a personal Google account (gmail.com) or another non-company Google account in Google Cloud? Whose is it?" | `people[].google`, which attributes `user:` members; without it a gmail member can never be matched to a person |
-| Data | "Where are your database backups kept? Give the Google Cloud project and the bucket, or say they are kept outside Google Cloud, or that you do not know." | `data.backups[].resource`, read by `gcp.backup_bucket_unprotected`, the Data row's backups sub-item and the C4 note `context_backups`. A "do not know" answer is printed in the readout (the key that holds it is undecided) |
-| Intent | "Which storage buckets are public on purpose, such as a website or public downloads?" | `intent.exposed_on_purpose[].resource`, read by `gcp.bucket_public` |
+| `gcp_google` | `people[].google`; a new handle needs `kind`, and `shared` is refused here | `identity.unattributed_admin`, `identity.external_admin` and the attribution of a `user:` member to a person (a personal address matches no one without it) |
+| `gcp_admins` | `access.admins[<cloud root>]`; an entry under the root's `assets` name is replaced in place | `identity.unexpected_admin` and `access.admins` by cloud root. Without it the rule abstains, and the readout lists who holds Owner and Editor |
+| `gcp_backups` | `data.backups[]`: `{where: "Google Cloud bucket B in P", resource: gcp:P/buckets/B}`, or `{where: <words>}` for `outside:`; `unknown` writes nothing | `gcp.backup_bucket_unprotected`, the Data row's backups sub-item and the C4 note `context_backups` |
+| `gcp_public` | `intent.exposed_on_purpose[]` `{resource, audience: internet, reason}` | `gcp.bucket_public` and the `exposed_on_purpose` row of the severity table |
+
+`gcp_google`:
+
+    Does anyone use a personal Google account (such as an @gmail.com address) or another non-company Google account in Google Cloud? Whose is it? One block per person. If nobody does, or you do not know, leave this blank.
+    In the Google Cloud console, IAM lists every member; look for addresses outside your company's domain, including ones added for agencies or freelancers.
+      handle: dani
+      google: dani.dev@gmail.com
+    Use a handle you named earlier. For someone you have not named, add kind: employee, contractor, shared, service, or break_glass. Do not guess an address: an account nobody names is reported as one nobody could say whose it is.
+
+`gcp_admins`:
+
+    For each Google Cloud project or organization you listed, who should hold Owner or Editor? In the Google Cloud console, open IAM and filter by Owner and Editor. Name only people: service accounts are judged separately. One block each, with a blank line between, using handles from your list. If you cannot name them for one, leave it out: scheck then reports who holds those roles and does not say whether they should.
+      where: gcp:organizations/123456789012
+      handles: dani
+
+      where: gcp:example-prod
+      handles: dani, sam
+    A person you name here needs a workspace or google address from the earlier answers, so scheck can find them. A project you listed by itself is judged only against its own list. Projects in an organization you listed use the organization's list, unless they have their own.
+
+`gcp_backups`:
+
+    Where are your database backups kept? One block each. Give the Google Cloud project and the bucket, or say they are kept outside Google Cloud, or that you do not know. Cloud SQL's automatic backups are not a bucket, and scheck checks them itself: name only buckets, or places outside Google Cloud.
+      project: example-prod
+      bucket: example-db-backups
+    or
+      outside: a few words on where, such as a disk in the office
+    or
+      unknown
+    scheck checks that a bucket you name keeps old versions or a retention rule. It reads settings, never the backups.
+
+`gcp_public`:
+
+    Which storage buckets are public on purpose, such as a website or public downloads? One block each. Naming one only lowers the finding that says that bucket is public. It changes nothing else. If none is, or you are not sure, leave this blank.
+      project: example-prod
+      bucket: example-downloads
+      reason: public downloads for customers
+
+An answer `unknown` to `gcp_backups` records nothing, as a blank answer does, and prints "Nothing
+was written about backups, so scheck checks no backup bucket." (decided 2026-12-08, closing that
+part of [gcp-collector.md](gcp-collector.md), "Open decisions", 20). The report has no line of its
+own for it: the report's backups coverage says what it could not check, as in every report (the
+Data row's not-judged list names "where they are kept").
 
 "Which project is production?" is not asked: picking the cloud root in the `data.matters_most`
 question covers it.
@@ -211,10 +259,10 @@ Not asked, and why. The keys below stay valid. The interview does not ask them.
   text. The interview does not ask where production secrets live: a free-text store
   cannot say whether scheck read it. Plan reads `secrets.production[].asset` when the
   file has it ("Plan selection and follow-ups").
-- **Backups.** `data.backups` stays valid. The interview does not ask where backups
-  are until 0.0.3 G1, step 5, which asks it for a cloud root ("Questions planned for 0.0.3
-  G1"). A declaration still prints as *declared, not verified*, and the row stays *not
-  assessed* until a cloud collector can compare it with inventory (0.0.3).
+- **Backups.** `data.backups` stays valid. The interview asks where backups are only when the
+  file names a cloud root (`gcp_backups`, "The Google Cloud questions"). A declaration
+  with no `resource` still prints as *declared, not verified*; one with a `resource` is
+  compared with the project's bucket list ("Cloud resources").
 - **Host role.** `assets.<name>.context.role` stays valid. The interview does not ask
   it. Exposure, environment, expected services and how to reach the host are asked.
 - **Federation.** The interview asks `mfa_sign_in` right after `mfa`, only for a
@@ -286,7 +334,7 @@ roots:                                # scope.md "What is in scope"
   - domain: example.net               # parked: owned, sends no mail
   - saas: google-workspace:example.com
   - saas: github:example-org
-  - cloud: gcp:example-prod           # no collector until 0.0.3: coverage says "collector not built", and the run exits 2
+  - cloud: gcp:example-prod           # read by the GCP collector (0.0.3 G1); gcp:organizations/<n> reads every project it holds
   - host: deploy@203.0.113.5
 exclude:
   - domain: legacy-billing.example.com
@@ -314,10 +362,12 @@ people:                               # handles; every other key names people by
   ops-admin:  {kind: shared, workspace: [ops@example.com], used_by: [alice, carol]}
   deploy-bot: {kind: service, github: [example-deploy-bot]}
   breakglass: {kind: break_glass, workspace: [breakglass@example.com]}
+  dani:       {kind: contractor, org: "Acme Dev", google: [dani.dev@gmail.com]}   # google: Google accounts that are not Workspace addresses (0.0.3 G1)
 
 access:
   admins:                             # per tenant: the super admins (Workspace) and owners (GitHub) you expect
     google-workspace:example.com: [alice, breakglass]
+    gcp:example-prod: [alice, dani]   # a cloud root: who should hold Owner or Editor in it (0.0.3 G1)
     github:example-org: [alice]
   mfa:                                # who must use 2-step verification: everyone | admins | some | none | unknown
     - {where: google-workspace:example.com, enforced: everyone, sign_in: google}   # sign_in: google | another_provider | unknown; Workspace only
@@ -345,12 +395,14 @@ secrets:
 data:
   matters_most:                       # asked by the interview
     - {what: "customer orders and invoices", asset: deploy}
-  backups:                            # valid, not asked
+  backups:                            # asked for a cloud root (0.0.3 G1); otherwise valid, not asked
     - {where: "bucket example-backups", account: gcp:example-backups}
+    - {where: "Google Cloud bucket example-db-backups in example-prod", resource: gcp:example-prod/buckets/example-db-backups}
 
 intent:
   exposed_on_purpose:
     - {url: https://shop.example.com/status, audience: internet, reason: "the uptime vendor reads it"}
+    - {resource: gcp:example-prod/buckets/example-downloads, audience: internet, reason: "public downloads for customers"}   # a bucket instead of a url (0.0.3 G1)
   not_exposed:
     - {url: https://shop.example.com/admin, audience: vpn}
   accepted_risks:                     # pasted from a report, at the readout
@@ -397,6 +449,9 @@ assets:                               # per-asset settings; the key is the name 
   shop:
     url: https://shop.example.com/
     first_party: {confirmed_by: alice, date: 2026-10-07, target: shops.myshopify.com}   # by hand in 0.0.2; the Scope stage asks from 0.0.3
+  prod:
+    cloud: gcp:example-prod           # a cloud root's own entry
+    quota_project: example-prod       # optional: a project under the root, not excluded; sent as x-goog-user-project (0.0.3 G1)
   shop-repo:
     repo: github:example-org/shop
     deploys_to: production            # production | staging | development
@@ -465,7 +520,7 @@ entry points are its `url` root or entry and every `intent.*.url` on it; there i
 other list of URLs. Intent URLs are entry points but never first-party evidence.
 
 **Cloud resources** (0.0.3 G1: the locator and `data.backups[].resource`, kinds `buckets`
-and `sql`, built in step 4; the other keys, step 5, designed, not built). A resource in a cloud
+and `sql`, built in step 4; the other keys, built in step 5). A resource in a cloud
 project is named by one canonical locator, `gcp:<project-id>/<kind>/<name>`, with the
 kinds `buckets`, `sql`, `firewalls`, `serviceAccounts`, `members`, `auditConfigs`, `sinks`
 and `exclusions` (for example `gcp:example-prod/buckets/example-backups`,
@@ -478,23 +533,35 @@ the kinds it takes:
   exactly one of the two, and `audience` and `reason` as for a URL. It takes `buckets`
   only, since `gcp.bucket_public` is the only GCP exposure finding; any other kind exits 3:
   "`<locator>`: only a bucket can be declared public on purpose in this build; no finding
-  about a <kind> is lowered by it." A resource names one thing: no wildcards. It lowers
-  an exposure finding on that exact resource ("Severity in context").
+  about a <kind> is lowered by it." A resource names one thing: no wildcards, and the same
+  resource twice exits 3. It lowers the finding `gcp.bucket_public` on that exact resource
+  ("Severity in context"), and no other: `gcp.backup_bucket_unprotected` names the same
+  resource and is not lowered. A resource entry is no web entry point. `intent.not_exposed`
+  takes no `resource`: nothing reads one, and a public bucket is reported whether or not it
+  is declared not exposed.
 - `data.backups[].resource`, naming the bucket or instance that holds backups; it takes
   `buckets` and `sql`. It is optional beside `where` and `account` and keeps the rule of
   `account`: it may name a project outside scope, and the coverage row then says
   "declared, outside scope, not verified" ("Identity, references and validation" above).
 - `accepted_risks[].subject`, for a finding whose definition declares a resource subject
-  kind: the subject forms of the collector. A `folders/` or `organizations/` subject is
-  accepted only when an organization root exists.
+  kind: the subject forms of the collector, parsed per kind (`cloud_level`, `cloud_member`,
+  `service_account`, `firewall`, `sql_instance`, `bucket`, `audit_exemption`, `log_route`:
+  [gcp-collector.md](gcp-collector.md), "As built in step 5"). A `folders/` or
+  `organizations/` subject is accepted only when an organization root exists. The subject
+  must lie in the entry's `asset`, as the report pairs them: with a project as the asset, in
+  that project; with an organization root, in a project under it, in a folder, or on that
+  organization. A cloud subject on an asset that is neither exits 3 too. Intake tells that a
+  project is under an organization only by locator; which organization holds it is read in
+  Recon.
 
 The project in a locator must fall under a declared `cloud` root and not under an
 `exclude`, except for `data.backups[].resource` as said. An unknown kind, a locator with a
 missing part or a wildcard, a kind a key does not take, and an `exposed_on_purpose` entry
 with both or neither of `url` and `resource` exit 3 at intake, naming the entry.
 
-A cloud root's asset takes one setting, `quota_project: <project-id>` (decided 2026-12-08):
-a project under that root and not excluded, or intake exits 3. It is a scope decision
+A cloud root's own `assets` entry takes one setting, `quota_project: <project-id>` (decided
+2026-12-08): a GCP project id equal to the project root or under the organization root, and not
+excluded, or intake exits 3. It is taken by no other kind and by no asset that is not a root. It is a scope decision
 recorded in the file and the audit log, never a credential. Without it scheck sends no
 quota-project header; the credential file's own quota project is never used
 ([gcp-collector.md](gcp-collector.md), "Credentials").
@@ -502,7 +569,9 @@ quota-project header; the credential file's own quota project is never used
 A key of `access.admins` may also be a `cloud` root as written under `roots`: the people
 expected to hold Owner or Editor in that project or organization. An organization's entry
 applies to the projects read under it; a project that is also a root of its own uses its own
-entry when it has one (decided 2026-12-08). A person listed under a cloud root needs a
+entry when it has one (decided 2026-12-08), for the roles on that project; a project root with
+no entry does not use an organization root's, since its binding does not say which organization
+holds it. A person listed under a cloud root needs a
 Workspace or `google` address, as an admin of a tenant needs an identifier for it. A
 person's `google` list holds Google account addresses that are not Workspace addresses (a
 personal account used in Google Cloud); it follows the list rules of `workspace` and
@@ -873,8 +942,10 @@ it to that list, with none of the target's documented artefacts.
   Workspace tenant, a login for a GitHub organization), or the comparison could never
   find them. `kind: ""`, which the recon stanza prints, exits 3 asking for the kind.
   A marker scheck printed in place of a hidden value is never accepted as a value.
-- From 0.0.3 G1 (step 5): a key of `access.admins` may be a `cloud` root, and `people[].google`
-  and the resource locator are validated as "Cloud resources" says.
+- From 0.0.3 G1 (step 5): a key of `access.admins` may be a `cloud` root, written as under
+  `roots` or by its `assets` name (a cloud asset that is not a root exits 3), and `people[].google`
+  and the resource locator are validated as "Cloud resources" says. A person listed for a cloud
+  root needs a `workspace` or `google` address.
 - `access.mfa[].enforced` is one of `everyone`, `admins`, `some`, `none` or `unknown`;
   `true` and `false` exit 3 as ambiguous; a tenant appears at most once.
 - `access.mfa[].sign_in` is one of `google`, `another_provider` or `unknown`; `yes`, `no`,
@@ -953,8 +1024,8 @@ nobody listed, so the engagement's adjustments are a closed table:
 
 | Rule | Source | Moves | Step | Past high |
 |---|---|---|---|---|
-| `exposed_on_purpose` | the declaration, `intent.exposed_on_purpose[i]` | exposure findings on that exact URL, service or (0.0.3 G1, step 5) cloud resource | to `info` | n/a |
-| `data_matters_most` | the indexed declaration, `data.matters_most[i]`; the readout prints that entry's `what` | findings on that asset in the identity and access, secrets, data stores and external surface areas, and (0.0.3 G1, step 5) on a cloud asset the cloud configuration area, each definition naming the raise, never logging; on a Workspace tenant, its identity findings; on a host, the host access findings whose definitions carry the flag below, and the findings in the secrets area | +1 | no: stops at high |
+| `exposed_on_purpose` | the declaration, `intent.exposed_on_purpose[i]` | exposure findings on that exact URL, service or (0.0.3 G1) cloud resource | to `info` | n/a |
+| `data_matters_most` | the indexed declaration, `data.matters_most[i]`; the readout prints that entry's `what` | findings on that asset in the identity and access, secrets, data stores and external surface areas, and (0.0.3 G1) on a cloud asset the cloud configuration area, each definition naming the raise, never logging; on a Workspace tenant, its identity findings; on a host, the host access findings whose definitions carry the flag below, and the findings in the secrets area | +1 | no: stops at high |
 | `deploys_to:production` | the declaration, `assets.<repo>.deploys_to` | branch protection, workflow token, deploy key and `pull_request_target` findings on that repository | +1 | no: stops at high |
 | `exposure:internet` | the host's context, `assets.<host>.context.exposure: internet` | `db.listens_unfiltered`, `svc.listens_beyond_declared` (E9 step 5a), `svc.sensitive_listens_unfiltered` (0.0.3 G5) and `php.fix_missing` (0.0.3 G8) only | +1 | no: stops at high |
 | `contradiction` | the declaration the observation disproves (`access.mfa[i]`, an intent audience, `expected_services`) | the finding for the weakness declared absent | +1 | yes |
@@ -982,9 +1053,11 @@ not named here does not exist.
 
 - **Exposed on purpose** applies only to exposure findings: those whose whole claim is
   that a URL answers or names its software (reachable, version or technology
-  disclosed), on that exact URL; and, from 0.0.3 G1 (step 5), that a named resource is
+  disclosed), on that exact URL; and, from 0.0.3 G1, that a named resource is
   readable by anyone (`gcp.bucket_public`), on that exact resource, declared by its
-  locator ("Cloud resources"). The high anchor "a bucket readable by anyone, not declared
+  locator ("Cloud resources"); the report words it "You declared this bucket public on
+  purpose: <reason>". The row moves a resource only for a definition whose subject kind is
+  `bucket` and which is such a finding. The high anchor "a bucket readable by anyone, not declared
   public" assumes the second. A finding about what the response contains (a secret,
   a file, a debug page) is not one, and neither is a contradiction of a declared
   restriction (`web.restricted_reachable`), though its claim is that a URL answers. Every finding definition declares whether it is
@@ -1324,7 +1397,7 @@ condition holds on what Recon read. Rules the engagement can read but that will 
 - When `intent.not_exposed` has URLs and the vantage is not `internet`: "`web.restricted_reachable` will not be judged for <n> URLs under `intent.not_exposed`: this run's vantage is <not given|vpn|lan>; run with `--vantage internet` from a network outside your VPN and office."
 - "`svc.listens_beyond_declared` on `<host>` will not be judged: no service on this host is declared for localhost, lan or vpn (`expected_services`)." It is also named when entries exist but none has a narrow audience.
 - "`workspace.external_forwarding` on `<asset>` will not be judged: `authorization.mailboxes` authorizes no mailbox, so no forwarding settings are read."
-- Per bound cloud root (0.0.3 G1, worded by `gcp.NotJudged`): "`identity.unexpected_admin` on `<asset>` will not be judged: `access.admins` cannot list a cloud root's administrators in this version, so scheck cannot tell an expected Owner or Editor from an unexpected one."; when no `people` entry gives a Workspace address, "`identity.unattributed_admin` on `<asset>` will not be judged: no `people` entry gives a Workspace address, so scheck cannot say whose the accounts holding Owner or Editor are."; and for a project root with an organization or folder parent, "Roles granted above `<asset>` will not be read: its folder's and organization's policies are read only under an organization root, so Owner or Editor granted there is not judged."
+- Per bound cloud root (0.0.3 G1, worded by `gcp.NotJudged`): "`identity.unexpected_admin` on `<asset>` will not be judged: `access.admins` has no entry for it, so scheck cannot tell an expected Owner or Editor from an unexpected one."; when only project roots under an organization root have entries, "`identity.unexpected_admin` on `<asset>` will be judged only for roles on <projects>: `access.admins` has no entry for the root itself, so Owner or Editor held anywhere else in it is not judged expected or unexpected."; when no `people` entry gives a Workspace or Google address, "`identity.unattributed_admin` on `<asset>` will not be judged: no `people` entry gives a Workspace or Google address, so scheck cannot say whose the accounts holding Owner or Editor are."; and for a project root with an organization or folder parent, "Roles granted above `<asset>` will not be read: its folder's and organization's policies are read only under an organization root, so Owner or Editor granted there is not judged."
 
 Declarations that are absent and change what is raised or ranked:
 
@@ -1441,12 +1514,12 @@ the tests catch, not an outcome.
 
 ## Context notes
 
-Built (E9 step 5b). A context note says that the evidence
+Built (E9 step 5b; C4, 0.0.3 G1 step 5). A context note says that the evidence
 and a declaration disagree, or that a declaration reached nothing. It is not a finding.
 Its shape is `{kind, source, detail}`: no id, no severity, never a change to the exit
 code. It prints in the readout and under `notes` in JSON ([report.md](report.md),
-"Findings"); a C3 note is also on its area's row as `context_notes`. `kind` is `context_workspace_domain`, `context_deploys_to` or
-`context_not_used`; `source` names the declaration or asset it is about. A note is never
+"Findings"); a C3 note is also on its area's row as `context_notes`. `kind` is `context_workspace_domain`, `context_deploys_to`,
+`context_not_used` or `context_backups`; `source` names the declaration or asset it is about. A note is never
 made from a population scheck did not read, and never contradicts a finding: it does not
 restate one, move a severity or turn a row *assessed*.
 
@@ -1515,13 +1588,15 @@ has an organization Actions secret named `X`". A CNAME name an exclusion dropped
 
 No `run:` script is matched, and `ghs.googlehosted.com` is not a cloud name.
 
-- **C4 `context_backups`** (0.0.3 G1, step 5; designed, not built), `source`
-  `data.backups[i]`. Two notes. A declared backup bucket missing from a complete bucket
-  list of its project: "`data.backups[i]` names bucket X in <project>, and the bucket list
-  for <project> has no such bucket", only on a complete list. Backups in the project of the
-  database they back up, when the declared bucket's project also holds a Cloud SQL
-  instance: "Your backups are in the same project as the database they back up; one
-  compromised Owner can delete both." The kind is added to the list above when it is built.
+- **C4 `context_backups`** (0.0.3 G1, built in step 5: `notes.go`, `backupNotes`, from
+  `gcp.BackupPlaces`), `source` `data.backups[i]`. Two notes. A declared backup bucket missing
+  from a complete bucket list of its project: "`data.backups[i]` names bucket X in <project>,
+  and the bucket list for <project> has no such bucket.", only on a complete list. Backups in
+  the project of the database they back up, when a Cloud SQL list that was read names an
+  instance in the declared bucket's project: "`data.backups[i]` names bucket X in <project>,
+  which also holds a Cloud SQL instance. Your backups are in the same project as the database
+  they back up; one compromised Owner can delete both." A project that was not read gives no
+  note.
 
 ## Reachability and vantage
 

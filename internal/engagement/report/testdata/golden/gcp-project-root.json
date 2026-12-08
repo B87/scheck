@@ -181,19 +181,8 @@
     },
     {
       "asset": "cloud:gcp:example-prod",
-      "complete": false,
-      "id": "identity.external_admin",
-      "instances": 0,
-      "reads": [
-        "request:g000002"
-      ],
-      "reason": "unavailable:people_not_declared",
-      "status": "not_matched"
-    },
-    {
-      "asset": "cloud:gcp:example-prod",
       "complete": true,
-      "id": "identity.unattributed_admin",
+      "id": "identity.external_admin",
       "instances": 1,
       "reads": [
         "request:g000002"
@@ -202,14 +191,23 @@
     },
     {
       "asset": "cloud:gcp:example-prod",
-      "complete": false,
-      "id": "identity.unexpected_admin",
+      "complete": true,
+      "id": "identity.unattributed_admin",
       "instances": 0,
       "reads": [
         "request:g000002"
       ],
-      "reason": "unavailable:admins_not_declared",
-      "status": "not_assessed"
+      "status": "not_matched"
+    },
+    {
+      "asset": "cloud:gcp:example-prod",
+      "complete": true,
+      "id": "identity.unexpected_admin",
+      "instances": 1,
+      "reads": [
+        "request:g000002"
+      ],
+      "status": "matched"
     }
   ],
   "assets": [
@@ -304,35 +302,18 @@
           "scopes_source": "provider"
         }
       ],
-      "reasons": [
-        {
-          "detail": "GCP administrator roles held by people (Owner and Editor)",
-          "reason": "unavailable:admins_not_declared"
-        },
-        {
-          "detail": "GCP administrator roles held by people (Owner and Editor)",
-          "reason": "unavailable:people_not_declared"
-        }
-      ],
+      "reasons": [],
       "sub_items": [
         {
           "asset": "cloud:gcp:example-prod",
           "judged": [
             "GCP administrator roles held by people (Owner and Editor)"
           ],
-          "mark": "partial",
+          "mark": "assessed",
           "name": "GCP administrator roles held by people (Owner and Editor)",
           "reasons": [
             {
-              "detail": "alice@example.com; bob.dev@gmail.com",
-              "reason": "unavailable:admins_not_declared"
-            },
-            {
-              "detail": "bob.dev@gmail.com",
-              "reason": "unavailable:people_not_declared"
-            },
-            {
-              "detail": "Checked: Owner and Editor held by people, groups and domains on the project example-prod (not the folder or organization above it), attributed by the Workspace addresses under people. Not checked: the members of groups; who is expected to hold Owner or Editor cannot be declared for a cloud root in this version",
+              "detail": "Checked: Owner and Editor held by people, groups and domains on the project example-prod (not the folder or organization above it), attributed by the Workspace and Google addresses under people, against who access.admins says should hold them. Not checked: the members of groups",
               "reason": "no_rule"
             }
           ],
@@ -421,7 +402,7 @@
           "reason": "unavailable:hierarchical_firewall"
         },
         {
-          "detail": "GCP disk snapshots and images anyone can read remains unassessed",
+          "detail": "GCP disk snapshots and images anyone can read remains unassessed; virtual machines' contents were not read unless the VM is also a host you listed; projects outside your roots were not read",
           "reason": "no_rule"
         }
       ],
@@ -969,7 +950,7 @@
     "reasons": [
       {
         "code": 1,
-        "why": "10 open findings at or above their asset's threshold"
+        "why": "11 open findings at or above their asset's threshold"
       }
     ],
     "thresholds": {
@@ -1058,72 +1039,6 @@
         "by_subject": true,
         "date": "2026-12-08",
         "expires": "2027-03-08",
-        "id": "identity.unattributed_admin",
-        "needs_people": true,
-        "reason": "",
-        "subject": "bob.dev@gmail.com"
-      },
-      "adjustments": [],
-      "area": "identity",
-      "asset_name": "prod",
-      "bound_id": null,
-      "category": "accounts",
-      "evidence": [
-        {
-          "excerpt": "Operator declaration at people",
-          "kind": "declared",
-          "source": "engagement.yaml people"
-        },
-        {
-          "asset": "cloud:gcp:example-prod",
-          "collected_at": "2026-12-08T12:00:00Z",
-          "excerpt": "bob.dev@gmail.com holds roles/owner on gcp:example-prod.",
-          "kind": "observed",
-          "observation": "g000002",
-          "principal": "service account scheck@example-sec.iam.gserviceaccount.com",
-          "request": "g000002"
-        }
-      ],
-      "exposure_finding": false,
-      "id": "identity.unattributed_admin",
-      "impact": "The operator cannot identify who controls this administrative access.",
-      "key": {
-        "asset": "cloud:gcp:example-prod",
-        "id": "identity.unattributed_admin",
-        "subject": "bob.dev@gmail.com"
-      },
-      "not_checked": [],
-      "remediation": {
-        "summary": "Identify the account owner and declare their login, or remove the unnecessary administrative access."
-      },
-      "rule": {
-        "kind": "multi_fact",
-        "reads": [
-          "request:g000002",
-          "declared:people"
-        ]
-      },
-      "severity": "high",
-      "severity_base": "high",
-      "status": "open",
-      "subject": {
-        "key": "bob.dev@gmail.com",
-        "kind": "account",
-        "label": "bob.dev@gmail.com"
-      },
-      "title": "An administrator is not tied to a declared person",
-      "why_here": [
-        "This is the standard rating for the observed access or settings."
-      ]
-    },
-    {
-      "accept_template": {
-        "accepted_by": "",
-        "accepted_by_candidates": [],
-        "asset": "prod",
-        "by_subject": true,
-        "date": "2026-12-08",
-        "expires": "2027-03-08",
         "id": "gcp.bucket_public",
         "needs_people": true,
         "reason": "",
@@ -1166,7 +1081,7 @@
         "What the bucket holds was not read."
       ],
       "remediation": {
-        "summary": "If the bucket is not meant to be public, remove `allUsers` and `allAuthenticatedUsers` from its permissions and turn on public access prevention. If it is meant to be public (a website, public downloads), declare it under `intent.exposed_on_purpose` and keep nothing else in it."
+        "summary": "If the bucket is not meant to be public, remove `allUsers` and `allAuthenticatedUsers` from its permissions and turn on public access prevention. If it is meant to be public (a website, public downloads), declare it under `intent.exposed_on_purpose` with `resource: gcp:\u003cproject\u003e/buckets/\u003cbucket\u003e`, an audience and a reason, and keep nothing else in it."
       },
       "rule": {
         "kind": "single_fact",
@@ -1378,6 +1293,140 @@
       "title": "A Cloud SQL database accepts connections from a wide range of the internet",
       "why_here": [
         "This is the standard rating: it is about how the records are set up, which nothing you declared changes."
+      ]
+    },
+    {
+      "accept_template": {
+        "accepted_by": "",
+        "accepted_by_candidates": [],
+        "asset": "prod",
+        "by_subject": true,
+        "date": "2026-12-08",
+        "expires": "2027-06-06",
+        "id": "identity.external_admin",
+        "needs_people": true,
+        "reason": "",
+        "subject": "bob.dev@gmail.com"
+      },
+      "adjustments": [],
+      "area": "identity",
+      "asset_name": "prod",
+      "bound_id": null,
+      "category": "accounts",
+      "evidence": [
+        {
+          "excerpt": "Operator declaration at people",
+          "kind": "declared",
+          "source": "engagement.yaml people"
+        },
+        {
+          "asset": "cloud:gcp:example-prod",
+          "collected_at": "2026-12-08T12:00:00Z",
+          "excerpt": "bob.dev@gmail.com holds roles/owner on gcp:example-prod.",
+          "kind": "observed",
+          "observation": "g000002",
+          "principal": "service account scheck@example-sec.iam.gserviceaccount.com",
+          "request": "g000002"
+        }
+      ],
+      "exposure_finding": false,
+      "id": "identity.external_admin",
+      "impact": "An external person's account has full administrative control.",
+      "key": {
+        "asset": "cloud:gcp:example-prod",
+        "id": "identity.external_admin",
+        "subject": "bob.dev@gmail.com"
+      },
+      "not_checked": [],
+      "remediation": {
+        "summary": "Confirm the administrative need and use a narrower role when possible."
+      },
+      "rule": {
+        "kind": "multi_fact",
+        "reads": [
+          "request:g000002",
+          "declared:people"
+        ]
+      },
+      "severity": "medium",
+      "severity_base": "medium",
+      "status": "open",
+      "subject": {
+        "key": "bob.dev@gmail.com",
+        "kind": "account",
+        "label": "bob.dev@gmail.com",
+        "person": "bob"
+      },
+      "title": "A contractor has full administrator access",
+      "why_here": [
+        "This is the standard rating for the observed access or settings."
+      ]
+    },
+    {
+      "accept_template": {
+        "accepted_by": "",
+        "accepted_by_candidates": [],
+        "asset": "prod",
+        "by_subject": true,
+        "date": "2026-12-08",
+        "expires": "2027-06-06",
+        "id": "identity.unexpected_admin",
+        "needs_people": true,
+        "reason": "",
+        "subject": "bob.dev@gmail.com"
+      },
+      "adjustments": [],
+      "area": "identity",
+      "asset_name": "prod",
+      "bound_id": null,
+      "category": "accounts",
+      "evidence": [
+        {
+          "excerpt": "Operator declaration at access.admins",
+          "kind": "declared",
+          "source": "engagement.yaml access.admins"
+        },
+        {
+          "asset": "cloud:gcp:example-prod",
+          "collected_at": "2026-12-08T12:00:00Z",
+          "excerpt": "bob.dev@gmail.com holds roles/owner on gcp:example-prod. access.admins for gcp:example-prod does not list bob.",
+          "kind": "observed",
+          "observation": "g000002",
+          "principal": "service account scheck@example-sec.iam.gserviceaccount.com",
+          "request": "g000002"
+        }
+      ],
+      "exposure_finding": false,
+      "id": "identity.unexpected_admin",
+      "impact": "The observed administrative access exceeds the operator's stated expectations.",
+      "key": {
+        "asset": "cloud:gcp:example-prod",
+        "id": "identity.unexpected_admin",
+        "subject": "bob.dev@gmail.com"
+      },
+      "not_checked": [],
+      "remediation": {
+        "summary": "Confirm whether the person needs full administrator access; remove it or correct the expected administrator declaration."
+      },
+      "rule": {
+        "kind": "multi_fact",
+        "reads": [
+          "request:g000002",
+          "declared:access.admins"
+        ]
+      },
+      "severity": "medium",
+      "severity_base": "medium",
+      "status": "open",
+      "subject": {
+        "key": "bob.dev@gmail.com",
+        "kind": "account",
+        "label": "bob.dev@gmail.com",
+        "person": "bob"
+      },
+      "title": "An administrator is not among the declared expected administrators",
+      "why_here": [
+        "This is the standard rating for the observed access or settings."
       ]
     },
     {
@@ -1718,13 +1767,18 @@
   "incomplete": [],
   "notes": [
     {
-      "detail": "Read as service account scheck@example-sec.iam.gserviceaccount.com. Google returned the token's scopes as https://www.googleapis.com/auth/cloud-platform; effective permissions were not tested.",
+      "detail": "Read as service account scheck@example-sec.iam.gserviceaccount.com. Google returned the token's scopes as https://www.googleapis.com/auth/cloud-platform. A token with the cloud-platform scope can do more than scheck sends; the credential note says which of the write permissions scheck tested it holds.",
       "kind": "gcp_inventory",
       "source": "cloud:gcp:example-prod"
     },
     {
       "detail": "Project bound; Check reads its IAM policy, service accounts and keys, firewall rules, instances, forwarding rules, Cloud SQL instances, storage buckets and their policies, and log sinks and exclusions.",
       "kind": "gcp_inventory",
+      "source": "cloud:gcp:example-prod"
+    },
+    {
+      "detail": "Google Cloud assessment credential: Google says it holds permissions beyond what scheck needs (example-prod: resourcemanager.projects.setIamPolicy, storage.objects.get). scheck sent only its declared reads. Permissions beyond the 14 on scheck's list (gcp-credential-permissions:2026-12-08) were not tested. In example-prod this credential can read the data in buckets or secrets; scheck did not. Use a dedicated credential holding only Security Reviewer and Browser on the root, and delete any key made for this assessment when it ends.",
+      "kind": "gcp_credential_warning",
       "source": "cloud:gcp:example-prod"
     },
     {
@@ -1738,11 +1792,6 @@
       "source": "cloud:gcp:example-prod"
     },
     {
-      "detail": "These accounts hold Owner or Editor in gcp:example-prod: alice@example.com (roles/owner on gcp:example-prod); bob.dev@gmail.com (roles/owner on gcp:example-prod). Who is expected to hold them cannot be declared for a cloud root in this version, so none was judged expected or unexpected.",
-      "kind": "gcp_inventory",
-      "source": "cloud:gcp:example-prod"
-    },
-    {
       "detail": "allow-postgres in example-prod opens tcp:5432 (PostgreSQL) to the internet, but no instance is behind it now; delete it, or narrow it before one is.",
       "kind": "gcp_inventory",
       "source": "cloud:gcp:example-prod"
@@ -1751,6 +1800,11 @@
       "detail": "1 bucket has neither versioning nor a retention policy; none of them was declared as holding backups, so none was judged.",
       "kind": "gcp_inventory",
       "source": "cloud:gcp:example-prod"
+    },
+    {
+      "detail": "`data.backups[0]` names bucket example-backups in example-prod, which also holds a Cloud SQL instance. Your backups are in the same project as the database they back up; one compromised Owner can delete both.",
+      "kind": "context_backups",
+      "source": "data.backups[0]"
     }
   ],
   "notice": {
@@ -1820,30 +1874,6 @@
           "cloud:gcp:example-prod"
         ],
         "ids": [
-          "identity.unattributed_admin"
-        ],
-        "keys": [
-          {
-            "asset": "cloud:gcp:example-prod",
-            "id": "identity.unattributed_admin",
-            "subject": "bob.dev@gmail.com"
-          }
-        ],
-        "kind": "finding_id",
-        "person": null,
-        "rank": 2,
-        "rank_basis": [
-          "severity:high",
-          "area:identity"
-        ],
-        "severity": "high",
-        "title": "An administrator is not tied to a declared person"
-      },
-      {
-        "assets": [
-          "cloud:gcp:example-prod"
-        ],
-        "ids": [
           "gcp.bucket_public"
         ],
         "keys": [
@@ -1855,7 +1885,7 @@
         ],
         "kind": "finding_id",
         "person": null,
-        "rank": 3,
+        "rank": 2,
         "rank_basis": [
           "severity:high",
           "area:cloud"
@@ -1879,7 +1909,7 @@
         ],
         "kind": "finding_id",
         "person": null,
-        "rank": 4,
+        "rank": 3,
         "rank_basis": [
           "severity:high",
           "area:cloud"
@@ -1903,21 +1933,45 @@
         ],
         "kind": "finding_id",
         "person": null,
-        "rank": 5,
+        "rank": 4,
         "rank_basis": [
           "severity:high",
           "area:cloud"
         ],
         "severity": "high",
         "title": "A service account holds Editor"
+      },
+      {
+        "assets": [
+          "cloud:gcp:example-prod"
+        ],
+        "ids": [
+          "gcp.sql_public_authorized_networks"
+        ],
+        "keys": [
+          {
+            "asset": "cloud:gcp:example-prod",
+            "id": "gcp.sql_public_authorized_networks",
+            "subject": "gcp:example-prod/sql/main"
+          }
+        ],
+        "kind": "finding_id",
+        "person": null,
+        "rank": 5,
+        "rank_basis": [
+          "severity:high",
+          "area:cloud"
+        ],
+        "severity": "high",
+        "title": "A Cloud SQL database accepts connections from a wide range of the internet"
       }
     ],
     "matters_most": [],
-    "more": 5,
+    "more": 6,
     "rules": {
-      "decided": 19,
+      "decided": 20,
       "selected": 20,
-      "without_evidence": 1
+      "without_evidence": 0
     }
   }
 }

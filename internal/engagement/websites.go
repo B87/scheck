@@ -39,6 +39,9 @@ func (r *run) webPlans(a ResolvedAsset) []web.SitePlan {
 	}
 	for _, list := range [][]Exposure{r.res.Intent.ExposedOnPurpose, r.res.Intent.NotExposed} {
 		for _, e := range list {
+			if e.URL == "" {
+				continue // a cloud resource entry is no entry point
+			}
 			ref, _ := parseURL(e.URL)
 			if holds(ref) {
 				add(ref, false)
