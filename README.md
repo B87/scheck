@@ -14,8 +14,9 @@ asserts that nothing else on the target changes.
 **This build (0.0.3, in development; 0.0.2 was merged into `main` on 2026-10-24 and was
 not tagged or released, its gates not run):** the engagement runs its stages (intake, scope,
 recon, plan, check, analyze, report) and collects **hosts**, locally or over SSH. A root
-of an unbuilt kind (such as GCP) is recorded as *not read by this
-version* and makes the run exit 2; its collectors arrive with the
+of an unbuilt kind (such as a network root) is recorded as *not read by this
+version* and makes the run exit 2; a GCP root is bound and its organization's projects
+listed, inventory only, with no GCP rule yet (G1 step 1); its collectors arrive with the
 [roadmap](docs/ROADMAP.md). Scope lists the names under a `domain` root from
 certificate transparency (`crt.sh`) and DNS, contacting no server of yours. Recon then
 reads the root's DNS and mail records and, for each name Scope chose, the certificate

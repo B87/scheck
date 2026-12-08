@@ -234,9 +234,11 @@ credential-dependent visibility. Reused-read notes give the original observation
 time and say current access was not validated. Follow the inventory notes on a
 shortfall to distinguish retained reads from missing reads; missing Members
 permission asks for owner authorization and then resume.
-A declared root of an unbuilt kind (such as GCP) is reported as
+A declared root of an unbuilt kind (such as a network root) is reported as
 `collector_not_built` and the run exits 2. Tell the user what was not assessed, never
-that it is fine.
+that it is fine. A GCP root is read for inventory only in this build: its cloud, data and
+logging rows say "inventory only; no GCP security control was assessed", and a declared
+project its organization does not hold is `unavailable:not_in_organization` (exit 2).
 
 Google Workspace roots collect tenant/domain/alias, organizational-unit and user
 inventory and evaluate identity/admin rules: declared and unattributed admins,

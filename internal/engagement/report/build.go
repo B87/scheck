@@ -219,7 +219,10 @@ func (b *builder) shortfall(a AssetInput) {
 		s.Reason = "failed"
 		b.r.Incomplete = append(b.r.Incomplete, s)
 	case statusNotCollected:
-		if a.Root || a.Reason == "limit_reached" {
+		// A declared GCP project its organization does not hold was not
+		// read, and is said so (docs/spec/gcp-collector.md, "Roots and
+		// binding").
+		if a.Root || a.Reason == "limit_reached" || a.Reason == "unavailable:not_in_organization" {
 			b.r.Incomplete = append(b.r.Incomplete, s)
 		}
 	case statusIncomplete:

@@ -3,6 +3,7 @@ package gate
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"net/url"
 	"path"
@@ -71,6 +72,10 @@ const (
 	NoAuth       Auth = ""
 	GitHubToken  Auth = "github_token"
 	WorkspaceADC Auth = "workspace_adc"
+	// GCPADC is the Google Cloud binding: the shared Google credential file
+	// exchanged for a cloud-platform token, and a project set the gate holds
+	// (docs/spec/gcp-collector.md, "Credentials", "Roots and binding").
+	GCPADC Auth = "gcp_adc"
 )
 
 // WorkspaceSurface names an optional Workspace read surface with its own
@@ -229,6 +234,13 @@ const (
 	// CollaboratorLogin is a GitHub login asked about on a repository the
 	// subject names: only the permission read takes it (github_ci.go).
 	CollaboratorLogin
+	// GCPProject is a Google Cloud project id; GCPOrganization an
+	// organization's number; GCPParent a hierarchy parent,
+	// organizations/<n> or folders/<n>. Only a GCPADC op takes them, and the
+	// gate admits each from its own session (gcp.go).
+	GCPProject
+	GCPOrganization
+	GCPParent
 )
 
 // Param is one typed parameter. An optional parameter may be left out; it
@@ -339,6 +351,11 @@ type compiled struct {
 	// replaced by fixed ones, and no header or hash of a body is kept. It
 	// is set from the binding, never by a collector.
 	google bool
+	// gcpBind is what a GCP op binds when it reads its asset itself: the
+	// project ("project") or the organization ("organization"); gcpWalk is
+	// what a GCP hierarchy list returns ("projects" or "folders"). Both are
+	// set from the compiled templates in gcp.go, never by a collector.
+	gcpBind, gcpWalk string
 	// sig is a probe op's compiled signature.
 	sig *regexp.Regexp
 }
@@ -457,7 +474,7 @@ func parseTemplate(op Op) (c *compiled, rawQuery string, wholePath bool, err err
 // declareParams checks each parameter's name and type.
 func (c *compiled) declareParams(prov provider, wholePath bool) error {
 	for _, p := range c.Params {
-		if p.Name == "" || p.Type < Login || p.Type > CollaboratorLogin {
+		if p.Name == "" || p.Type < Login || p.Type > GCPParent {
 			return fmt.Errorf("parameter %q has no type", p.Name)
 		}
 		if _, dup := c.types[p.Name]; dup {
@@ -592,13 +609,13 @@ func (u uses) subject() error {
 		inSubject[m[1]] = true
 	}
 	for _, m := range placeholder.FindAllStringSubmatch(c.scheme+"://"+c.host+c.path, -1) {
-		if !inSubject[m[1]] && !c.ciResource(m[1]) && !c.workspaceResource(m[1]) && !c.collaboratorResource(m[1]) {
+		if !inSubject[m[1]] && !c.ciResource(m[1]) && !c.workspaceResource(m[1]) && !c.collaboratorResource(m[1]) && !c.gcpResource(m[1]) {
 			return fmt.Errorf("{%s} picks the target but is not in the subject", m[1])
 		}
 	}
 	for _, kv := range c.query {
 		for _, m := range placeholder.FindAllStringSubmatch(kv[1], -1) {
-			if t := c.types[m[1]].Type; !inSubject[m[1]] && t != Cursor && t != Count && !c.ciResource(m[1]) && !c.workspaceResource(m[1]) {
+			if t := c.types[m[1]].Type; !inSubject[m[1]] && t != Cursor && t != Count && !c.ciResource(m[1]) && !c.workspaceResource(m[1]) && !c.gcpResource(m[1]) {
 				return fmt.Errorf("{%s} in the query is not a page or a cursor, so it must be in the subject", m[1])
 			}
 		}
@@ -635,6 +652,9 @@ func (c *compiled) checkResponse(prov provider) error {
 		return err
 	}
 	if err := c.checkWorkspaceOp(); err != nil {
+		return err
+	}
+	if err := c.checkGCPOp(); err != nil {
 		return err
 	}
 	if err := c.checkProbe(prov); err != nil {
@@ -755,7 +775,11 @@ func (c *compiled) validateBody() error {
 		return errors.New("accepts JSON and other types; a JSON op accepts only JSON")
 	}
 	c.json = jsonTypes > 0
-	c.google = op.Auth == WorkspaceADC
+	c.google = op.Auth == WorkspaceADC || op.Auth == GCPADC
+	// Every GCP read is projected to its kept fields before redaction: a
+	// field outside them never reaches redaction, the audit log or the
+	// evidence file (docs/spec/gcp-collector.md, "Reads and projections").
+	c.projectFirst = c.projectFirst || op.Auth == GCPADC
 	if (len(op.Keep) > 0 || op.List != nil) && !c.json {
 		return errors.New("keeps fields or lists items, so it accepts only JSON")
 	}
@@ -892,6 +916,19 @@ func NewRegistry(ops ...Op) (*Registry, error) {
 		}
 		r.ops[op.ID] = c
 	}
+	if slices.ContainsFunc(slices.Collect(maps.Values(r.ops)), func(c *compiled) bool { return c.Auth == GCPADC }) {
+		token, err := validate(gcpTokenOp())
+		if err != nil {
+			return nil, err
+		}
+		if _, exists := r.ops[token.ID]; exists {
+			return nil, errors.New("credential exchange id is reserved")
+		}
+		if err := r.checkGCPWalk(); err != nil {
+			return nil, err
+		}
+		r.ops[token.ID] = token
+	}
 	for _, c := range r.ops {
 		if c.Auth == WorkspaceADC {
 			for _, op := range workspaceTokenOps() {
@@ -999,6 +1036,21 @@ func bindValue(t ParamType, v string) (string, error) {
 	case CustomerID:
 		if !customerIDRE.MatchString(v) || v == "my_customer" {
 			return "", errors.New("not a stable customer id")
+		}
+		return v, nil
+	case GCPProject:
+		if !gcpProjectRE.MatchString(v) {
+			return "", errors.New("not a Google Cloud project id")
+		}
+		return v, nil
+	case GCPOrganization:
+		if !gcpNumberRE.MatchString(v) {
+			return "", errors.New("not a Google Cloud organization number")
+		}
+		return v, nil
+	case GCPParent:
+		if !gcpParentRE.MatchString(v) {
+			return "", errors.New("not organizations/<number> or folders/<number>")
 		}
 		return v, nil
 	}

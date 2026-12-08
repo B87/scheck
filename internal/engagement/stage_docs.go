@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/b87/scheck/internal/collector/gcp"
 	githubc "github.com/b87/scheck/internal/collector/github"
 	"github.com/b87/scheck/internal/collector/web"
 	"github.com/b87/scheck/internal/collector/workspace"
@@ -165,6 +166,8 @@ type ReconAsset struct {
 	Workspace *workspace.Evidence `json:"workspace,omitempty"`
 	GitHub    *githubc.Evidence   `json:"github,omitempty"`
 	Web       *web.Evidence       `json:"web,omitempty"`
+	// GCP is a cloud root's inventory (docs/spec/gcp-collector.md).
+	GCP *gcp.Evidence `json:"gcp,omitempty"`
 }
 
 // PlanDoc is plan.json: each host's checks, the order each GitHub root's

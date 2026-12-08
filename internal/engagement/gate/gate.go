@@ -217,6 +217,10 @@ type Gate struct {
 	workspaceSourceError string
 	workspaceLoaded      bool
 	workspace            map[string]*workspaceSession
+	// GCP credentials and each root's binding and project set remain private
+	// session memory too (gcp.go).
+	gcpMu sync.Mutex
+	gcpState
 }
 
 // redirect is a 3xx the gate received: the asset it was for, where it
@@ -387,6 +391,10 @@ func (g *Gate) Send(ctx context.Context, r Request) Result {
 	if op != nil && op.Auth == WorkspaceADC {
 		g.workspaceMu.Lock()
 		defer g.workspaceMu.Unlock()
+	}
+	if op != nil && op.Auth == GCPADC {
+		g.gcpMu.Lock()
+		defer g.gcpMu.Unlock()
 	}
 	res := g.sendRetrying(ctx, r)
 	if op != nil && workspaceSurfaces[op.Surface].mailbox {

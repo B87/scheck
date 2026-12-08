@@ -62,13 +62,24 @@ type googleExchange struct {
 	failure failureScope
 	// answered says Google answered the exchange; one refused or failed
 	// before it reached Google is never a mailbox's failure.
-	answered    bool
+	answered bool
+	// gcp says the exchange is the GCP binding's, audited as its own op.
+	gcp         bool
 	form        url.Values
 	credential  *Credential
 	token       string
 	expires     time.Time
 	scopes      []string
 	scopesKnown bool
+}
+
+// opID is the audited op of the exchange: the GCP binding's, or the
+// Workspace surface's.
+func (e *googleExchange) opID() string {
+	if e.gcp {
+		return gcpTokenID
+	}
+	return workspaceExchangeID(e.surface)
 }
 
 func profileScopes(profile string) ([]string, bool) {

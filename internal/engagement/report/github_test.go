@@ -14,7 +14,7 @@ func githubInventoryReport(_ *testing.T) Input {
 	const asset = "saas:github:example-org"
 	at := time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
 	ai := AssetInput{Name: "engineering", ID: asset, Kind: "saas", Root: true,
-		Status: "collected", Collector: "github", InventoryRead: true,
+		Status: "collected", Collector: "github", Label: "GitHub", InventoryRead: true,
 		Detail:           "GitHub inventory only. No GitHub security control was assessed.",
 		NetworkPrincipal: &Principal{Identity: "alice (user ID 41)", Scopes: []string{"read:org", "repo"}, ScopesSource: "provider"},
 		InventoryNotes: []Note{

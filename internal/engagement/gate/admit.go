@@ -323,6 +323,12 @@ func (g *Gate) registered(_ context.Context, p *pending) *halt {
 func (g *Gate) bindParams(_ context.Context, p *pending) *halt {
 	op, r := p.op, p.r
 	params := r.Params
+	if op.Auth == GCPADC {
+		var h *halt
+		if params, h = g.gcpParams(r, op); h != nil {
+			return h
+		}
+	}
 	if op.Auth == WorkspaceADC {
 		if _, supplied := params["customer"]; supplied {
 			return refused("tenant_binding", "the Workspace customer selector is filled only by the gate")
@@ -424,7 +430,7 @@ func (g *Gate) bindParams(_ context.Context, p *pending) *halt {
 	if op.Class == CredentialExchange {
 		// Sent only by a credential source, which arrives with the
 		// Workspace collector (0.0.2 E6).
-		if r.exchange == nil || op.ID != workspaceExchangeID(r.exchange.surface) {
+		if r.exchange == nil || op.ID != r.exchange.opID() {
 			return refused("method", "a credential exchange is not a collector's request")
 		}
 		// A per-mailbox exchange names the admitted account id it acts for,
@@ -581,6 +587,9 @@ func (g *Gate) attachCredential(ctx context.Context, p *pending) *halt {
 	}
 	if p.op.Auth == WorkspaceADC {
 		return g.attachWorkspace(ctx, p)
+	}
+	if p.op.Auth == GCPADC {
+		return g.attachGCP(ctx, p)
 	}
 	if p.op.Auth == NoAuth {
 		return nil

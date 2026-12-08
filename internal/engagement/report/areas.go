@@ -110,7 +110,7 @@ func (b *builder) judged(area finding.Area) []AssetInput {
 			out = append(out, a)
 			continue
 		}
-		if (a.Collector == "web" || ((a.Collector == "github" || a.Collector == "workspace") && len(a.Judged) > 0)) && feeds(area, a) && (area == finding.AreaExternal || area == finding.AreaEmail || area == finding.AreaWeb || area == finding.AreaSecrets || area == finding.AreaIdentity || area == finding.AreaCICD) {
+		if (a.Collector == "web" || (a.Label != "" && len(a.Judged) > 0)) && feeds(area, a) && (area == finding.AreaExternal || area == finding.AreaEmail || area == finding.AreaWeb || area == finding.AreaSecrets || area == finding.AreaIdentity || area == finding.AreaCICD) {
 			out = append(out, a)
 		}
 	}
@@ -128,7 +128,7 @@ func (b *builder) areaRow(area finding.Area) Row {
 			continue
 		}
 		fed = append(fed, a.Name)
-		if a.Collector == "github" || a.Collector == "workspace" {
+		if a.Label != "" {
 			if a.InventoryRead {
 				read++
 			}
@@ -136,7 +136,7 @@ func (b *builder) areaRow(area finding.Area) Row {
 			// fixed list, printed once.
 			// "Inventory only" is a limit on an inventory that was read.
 			if a.InventoryRead && (a.Collector != "workspace" || len(a.Judged) == 0) {
-				detail := a.Name + ": inventory only; no " + map[string]string{"github": "GitHub", "workspace": "Workspace"}[a.Collector] + " security control was assessed"
+				detail := a.Name + ": inventory only; no " + a.Label + " security control was assessed"
 				row.Reasons = appendReason(row.Reasons, ReasonDetail{Reason: "no_rule", Detail: detail})
 			}
 			if a.NetworkPrincipal != nil {

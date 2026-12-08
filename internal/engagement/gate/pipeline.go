@@ -64,6 +64,7 @@ const (
 	codeMalformed       = "malformed_response"
 	codePopulationLimit = "population_limit"
 	codeExclusionUnkn   = "exclusion_unknown"
+	codeTenantBinding   = "tenant_binding"
 )
 
 func codeDetail(code string, limit int) string {
@@ -84,6 +85,8 @@ func codeDetail(code string, limit int) string {
 		return "the inventory exceeded its compiled population limit"
 	case codeMalformed:
 		return "the body is not the JSON the op expects, so nothing was kept"
+	case codeTenantBinding:
+		return "the response did not name the declared cloud root or the project asked for, so nothing was bound or kept"
 	case codeExclusionUnkn:
 		return "the users list has not been read whole, so users in an excluded organizational unit cannot be told apart; the request was not sent"
 	}
@@ -487,6 +490,9 @@ type shaped struct {
 	// excluded-subject set a users list finished.
 	next *page
 	done *userSet
+	// hits are the redactions of a body the gate wrote itself (a GCP
+	// bind's summary), added to the response's.
+	hits []policy.Hit
 }
 
 // shape parses the redacted body, drops excluded items, projects to the
@@ -506,6 +512,10 @@ func (g *Gate) shape(r Request, a admitted, redacted []byte, h http.Header) shap
 	if op.List == nil {
 		if op.Auth == WorkspaceADC && op.UserIdentity != nil && !g.workspaceDetail(r, a, doc) {
 			return shaped{code: codeMalformed}
+		}
+		if op.Auth == GCPADC {
+			body, code, hits := g.gcpRead(r, a, doc)
+			return shaped{body: body, code: code, hits: hits}
 		}
 		return shaped{body: marshal(projectFields(doc, op.keep, op.PreserveMalformed))}
 	}
@@ -584,6 +594,9 @@ func (g *Gate) shape(r Request, a admitted, redacted []byte, h http.Header) shap
 	}
 	if op.Auth == WorkspaceADC && op.List.Kind == KindUser {
 		g.workspaceUsersDone(r.Asset, &out)
+	}
+	if op.Auth == GCPADC && !g.gcpWalked(r, a, kept, out.pop) {
+		return shaped{code: codeMalformed}
 	}
 	return out
 }
@@ -955,9 +968,18 @@ func projectRaw(raw []byte, op *compiled) ([]byte, string) {
 		return marshal(projectFields(doc, op.keep, true)), ""
 	}
 	obj := doc.(map[string]any)
+	// The next cursor is kept beside the items, so a paged list is never
+	// read as ending on its first page; an empty page that carries one is
+	// not the end (docs/spec/gcp-collector.md, "Reads and projections").
+	page := map[string]any{}
+	if next := op.List.Next; next != nil && next.Field != "" {
+		if cursor, has := obj[next.Field]; has {
+			page[next.Field] = cursor
+		}
+	}
 	value, present := obj[op.List.Items]
 	if !present {
-		return marshal(map[string]any{}), ""
+		return marshal(page), ""
 	}
 	items, ok := value.([]any)
 	if !ok {
@@ -970,5 +992,6 @@ func projectRaw(raw []byte, op *compiled) ([]byte, string) {
 		}
 		out = append(out, projectFields(item, op.keep, true))
 	}
-	return marshal(map[string]any{op.List.Items: out}), ""
+	page[op.List.Items] = out
+	return marshal(page), ""
 }

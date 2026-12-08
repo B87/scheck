@@ -478,6 +478,8 @@ func (r *run) scope(ctx context.Context) (any, error) {
 			sa.Collector = "github"
 		} else if a.Kind == KindSaaS && strings.HasPrefix(a.ID, "saas:google-workspace:") {
 			sa.Collector = "workspace"
+		} else if a.Kind == KindCloud && strings.HasPrefix(a.ID, "cloud:gcp:") {
+			sa.Collector = "gcp"
 		}
 		doc.Assets = append(doc.Assets, sa)
 	}
@@ -607,6 +609,13 @@ func (r *run) reconStage(ctx context.Context) (any, error) {
 			ra = r.collectGitHub(ctx, a, ra)
 		case a.Kind == KindRepo && strings.HasPrefix(a.ID, "repo:github:") && isRoot(a):
 			ra = r.collectGitHub(ctx, a, ra)
+		case a.Kind == KindCloud && strings.HasPrefix(a.ID, "cloud:gcp:") && isRoot(a):
+			ra = r.collectGCP(ctx, a, ra)
+		case a.Kind == KindCloud && strings.HasPrefix(a.Root, "cloud:gcp:organizations/"):
+			// Read once, with its organization root's walk; placed after
+			// the loop (docs/spec/gcp-collector.md, "Roots and binding").
+			ra.Status = StatusNotCollected
+			ra.Detail = "read with " + a.Root
 		case a.Kind == KindRepo && strings.HasPrefix(a.Root, "saas:github:"):
 			// Check reads it with its root, in Plan's order; until then
 			// nothing of it has been read.
@@ -712,6 +721,7 @@ func (r *run) reconStage(ctx context.Context) (any, error) {
 			return nil, err
 		}
 	}
+	r.placeGCPProjects(doc)
 	r.populateGitHubPeople(doc)
 	populateWorkspacePeople(doc)
 	return doc, r.write("recon.json", doc)
@@ -1099,7 +1109,7 @@ func (r *run) reportInput(evidence map[string]string, judged map[string][]findin
 			ai.ReadWith = ra.Root
 		}
 		if ra.Kind == KindRepo && strings.HasPrefix(ra.Root, "saas:github:") && ra.GitHub == nil {
-			ai.Collector = "github"
+			ai.Collector, ai.Label = "github", "GitHub"
 			ai.ReadWith = ra.Root
 			for _, root := range r.recon.Assets {
 				if root.GitHub != nil {
@@ -1116,6 +1126,14 @@ func (r *run) reportInput(evidence map[string]string, judged map[string][]findin
 		}
 		if ra.Workspace != nil {
 			r.workspaceReportInput(ra, judged[ra.ID], &ai)
+		}
+		if ra.GCP != nil {
+			r.gcpReportInput(ra, &ai)
+		}
+		if ra.Kind == KindCloud && ra.GCP == nil && strings.HasPrefix(ra.Root, "cloud:gcp:organizations/") {
+			// A declared project read with its organization's walk.
+			ai.Collector, ai.Label, ai.ReadWith = "gcp", "GCP", ra.Root
+			ai.InventoryRead = ra.Status == StatusCollected
 		}
 		if ra.Web != nil {
 			ai.Collector = "web"

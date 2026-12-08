@@ -2498,7 +2498,7 @@ passes of that day where these differ):
 | Lab seal | The GCP part of the lab is not sealed before G1's first commit: G1 is built first and sealed later, and a seal made after G1's code exists is not blind for G1. G1 has no blind development measurement (G7) |
 | Lab rows | The frozen severity anchors win: the GCP fault rows the define pass listed are amended in `spec/lab.md`, "GCP project" |
 | Limits and resume | No project cap below 100 projects, tiers above; each list read for at most 10 pages; the `"gcp"` ceiling is the Workspace provider's; GCP reads are not reused on resume |
-| Reason codes | `unavailable:api_disabled`, `unavailable:quota_project`, `not_in_organization`, `unavailable:project_inactive` |
+| Reason codes | `unavailable:api_disabled`, `unavailable:quota_project`, `unavailable:not_in_organization`, `unavailable:project_inactive`, `unavailable:token_scope`, `unavailable:forbidden_unrecognized` |
 | Gate design | The credential file loader is shared with Workspace and split from its grant; GCP is its own binding with a gate-held project set, a `"gcp"` provider with its own throttle, errors classified by reason and `SERVICE_DISABLED` keyed by consumer, and a projection set by the gate; typed evidence per kind in `internal/collector/gcp`; the report's coverage keyed on the asset's coverage plan, not on collector names |
 
 **Build steps** (one branch, one commit per step, one pull request into

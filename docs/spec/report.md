@@ -551,6 +551,12 @@ the target:
 | `unavailable:mailbox_credential` | Google did not sign scheck in as some mailboxes |
 | `unavailable:mailbox_unavailable` | Google did not serve some mailboxes' settings |
 | `unavailable:api_disabled` | Google has not enabled the API this read needs in the credential's project |
+| `unavailable:quota_project` | Google refused to charge the reads to a quota project; use a service account credential, see the notes ([gcp-collector.md](gcp-collector.md), "Errors") |
+| `unavailable:project_inactive` | the project is not active, so it was not read |
+| `unavailable:token_scope` | the credential's token does not cover the API this read needs |
+| `unavailable:forbidden_unrecognized` | Google refused the read for a reason scheck does not recognize; nothing is concluded from it |
+| `unavailable:not_in_organization` | the organization's whole hierarchy, as read, does not hold this project |
+| `unavailable:tenant_binding` | the provider's answer did not name the declared root, so nothing was bound or read |
 | `unavailable:mailbox_inactive` | the account list did not report the account active with a mailbox |
 | `unavailable:mailbox_authorization_missing` | the engagement file records no approval for signing in as mailboxes for this asset; to check forwarding, have whoever approves access to staff mailboxes approve it, add `authorization.mailboxes`, and run again |
 | `unavailable:mailbox_authorization_expired` | the approval to sign in as mailboxes has ended or has not yet started; renew the approval and update `expires`, or wait until `date`, and run again |

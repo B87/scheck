@@ -1,0 +1,632 @@
+package gate
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// The GCP binding (docs/spec/gcp-collector.md, "Credentials", "Roots and
+// binding", "Errors", "Verification"), against fake Google servers.
+
+const (
+	gcpProjectAsset = "cloud:gcp:example-prod"
+	gcpOrgAsset     = "cloud:gcp:organizations/123456789012"
+	gcpCanary       = "CANARY-gcp-labels-0123456789"
+)
+
+// gcpTestOps are the collector's step 1 ops, declared here as the gate's
+// tests cannot import the collector, and one per-project read standing in
+// for the reads later steps add.
+func gcpTestOps() []Op {
+	base := func(id, u, subject string, params []Param, keep []string) Op {
+		return Op{ID: id, Provider: "gcp", Method: GET, URL: u, Subject: subject, Params: params, Level: Observe, Auth: GCPADC,
+			Accept: []string{"application/json"}, Keep: keep, MaxBytes: 1 << 20}
+	}
+	project := []Param{{Name: "project", Type: GCPProject}}
+	org := []Param{{Name: "organization", Type: GCPOrganization}}
+	walk := append(slices.Clone(org), Param{Name: "parent", Type: GCPParent}, Param{Name: "page_token", Type: Cursor, Optional: true})
+	projects := base("gcp.projects", "https://cloudresourcemanager.googleapis.com/v3/projects?parent={parent}&pageToken={page_token}", "cloud:gcp:organizations/{organization}", walk, []string{"name", "projectId", "parent", "state"})
+	projects.List = &List{Items: "projects", Kind: KindProject, ExcludeKey: "projectId", Subject: "cloud:gcp:{key}", Next: &Pages{Param: "page_token", Field: "nextPageToken"}, MaxPages: 10}
+	folders := base("gcp.folders", "https://cloudresourcemanager.googleapis.com/v3/folders?parent={parent}&pageToken={page_token}", "cloud:gcp:organizations/{organization}", walk, []string{"name", "parent", "state"})
+	folders.List = &List{Items: "folders", Kind: KindOther, Next: &Pages{Param: "page_token", Field: "nextPageToken"}, MaxPages: 10}
+	return []Op{
+		base("gcp.root_project", gcpProjectURL, "cloud:gcp:{project}", project, []string{"name", "projectId", "parent", "state"}),
+		base("gcp.root_organization", gcpOrganizationURL, "cloud:gcp:organizations/{organization}", org, []string{"name", "state"}),
+		projects, folders,
+		base("gcp.test_detail", "https://cloudresourcemanager.googleapis.com/v3/projects/{project}/detail", "cloud:gcp:{project}", project, []string{"name"}),
+	}
+}
+
+// gcpFake is the token endpoint and Resource Manager: it records each token
+// form and every API path, and answers from reply.
+type gcpFake struct {
+	mu     sync.Mutex
+	forms  []url.Values
+	paths  []string
+	token  *server
+	api    *server
+	reply  func(r *http.Request) (int, string)
+	tokens int
+}
+
+func newGCPWorld(t *testing.T, roots ...string) (*world, *gcpFake) {
+	w := newWorld(t)
+	w.ops = gcpTestOps()
+	w.scope.roots = append(w.scope.roots, roots...)
+	f := &gcpFake{}
+	cert := w.leaf([]string{"oauth2.googleapis.com"}, time.Now().Add(time.Hour), false)
+	f.token = w.serve("oauth2.googleapis.com", "142.250.0.11", 443, &cert, func(rw http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		f.mu.Lock()
+		f.forms = append(f.forms, r.PostForm)
+		f.tokens++
+		n := f.tokens
+		f.mu.Unlock()
+		jsonReply(200, fmt.Sprintf(`{"access_token":"gcp-access-token-%d-0123456789","token_type":"Bearer","expires_in":3600,"scope":%q}`, n, gcpScope))(rw, r)
+	})
+	apiCert := w.leaf([]string{"cloudresourcemanager.googleapis.com"}, time.Now().Add(time.Hour), false)
+	f.api = w.serve("cloudresourcemanager.googleapis.com", "142.250.0.12", 443, &apiCert, func(rw http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.paths = append(f.paths, r.URL.Path+"?"+r.URL.RawQuery)
+		reply := f.reply
+		f.mu.Unlock()
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer gcp-access-token-") || r.Method != http.MethodGet || r.Header.Get("X-Goog-User-Project") != "" {
+			jsonReply(401, `{}`)(rw, r)
+			return
+		}
+		status, body := reply(r)
+		jsonReply(status, body)(rw, r)
+	})
+	return w, f
+}
+
+func (f *gcpFake) apiPaths() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.paths)
+}
+
+func (f *gcpFake) tokenForms() []url.Values {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.forms)
+}
+
+// gcpServiceAccount writes a service-account key file and returns its PEM.
+func gcpServiceAccount(t *testing.T, w *world) string {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := x509.MarshalPKCS8PrivateKey(key)
+	pemKey := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	raw, _ := json.Marshal(map[string]string{"type": "service_account", "client_email": "scheck@example-sec.iam.gserviceaccount.com", "private_key_id": "kid1", "private_key": pemKey, "quota_project_id": "foreign-quota"})
+	wsFile(t, w, string(raw))
+	return pemKey
+}
+
+func gcpProjectBody(id, number, parent string) string {
+	p := ""
+	if parent != "" {
+		p = fmt.Sprintf(`,"parent":%q`, parent)
+	}
+	return fmt.Sprintf(`{"name":"projects/%s","projectId":%q,"state":"ACTIVE","displayName":"Prod","labels":{"owner":%q}%s}`, number, id, gcpCanary, p)
+}
+
+// gcpSeen is everything a result carries as text: its JSON encodes the
+// body as base64, so the body and the detail are added as they are.
+func gcpSeen(res Result) string {
+	b, _ := json.Marshal(res)
+	out := string(b) + res.Detail + res.Reason
+	if res.Response != nil {
+		out += string(res.Response.Body)
+	}
+	return out
+}
+
+func gcpSend(g *Gate, op, asset string, params map[string]string) Result {
+	return g.Send(context.Background(), Request{Op: op, Asset: asset, Params: params, Stage: "recon"})
+}
+
+func TestGCPServiceAccountActsAsNobodyWithTheCloudPlatformScope(t *testing.T) {
+	w, f := newGCPWorld(t, gcpProjectAsset)
+	pemKey := gcpServiceAccount(t, w)
+	// Workspace's subject is never read for GCP.
+	w.env["SCHECK_WORKSPACE_SUBJECT"] = "admin@example.com"
+	f.reply = func(*http.Request) (int, string) {
+		return 200, gcpProjectBody("example-prod", "111", "organizations/123456789012")
+	}
+	g := w.gate()
+	res := gcpSend(g, "gcp.root_project", gcpProjectAsset, nil)
+	if !res.OK() || res.Response.Status != 200 {
+		t.Fatalf("bind: %+v", res)
+	}
+	var summary map[string]any
+	if err := json.Unmarshal(res.Response.Body, &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary["project"] != "example-prod" || summary["number"] != "111" || summary["credential"] != "service_account" || summary["principal"] != "scheck@example-sec.iam.gserviceaccount.com" || summary["scopes_known"] != true {
+		t.Fatalf("summary %v", summary)
+	}
+	forms := f.tokenForms()
+	if len(forms) != 1 || forms[0].Get("grant_type") != "urn:ietf:params:oauth:grant-type:jwt-bearer" {
+		t.Fatalf("forms %v", forms)
+	}
+	parts := strings.Split(forms[0].Get("assertion"), ".")
+	claims, _ := base64.RawURLEncoding.DecodeString(parts[1])
+	var c map[string]any
+	_ = json.Unmarshal(claims, &c)
+	if _, sub := c["sub"]; sub || c["scope"] != gcpScope || c["iss"] != "scheck@example-sec.iam.gserviceaccount.com" {
+		t.Fatalf("claims %v", c)
+	}
+	// The credential's own quota project is never sent (the fake refuses a
+	// request carrying the header), and nothing of it is reused.
+	if len(g.Successes()) != 0 {
+		t.Fatal("a GCP read was kept for reuse")
+	}
+	audit := w.audit.String()
+	if summary["parent"] != "organization" {
+		t.Fatalf("parent %v: only its kind is kept", summary["parent"])
+	}
+	for _, secret := range []string{pemKey, "gcp-access-token-1-0123456789", forms[0].Get("assertion"), gcpCanary, "Prod", "123456789012"} {
+		if strings.Contains(audit, secret) || strings.Contains(gcpSeen(res), secret) {
+			t.Fatalf("leaked %.20q", secret)
+		}
+	}
+	if !strings.Contains(audit, `"op":"gcp.credential_exchange"`) {
+		t.Fatal("the exchange is not audited as its own op")
+	}
+}
+
+func TestGCPAuthorizedUserRefreshesForTheCloudPlatformScope(t *testing.T) {
+	w, f := newGCPWorld(t, gcpProjectAsset)
+	wsAuthorized(t, w)
+	f.reply = func(*http.Request) (int, string) { return 200, gcpProjectBody("example-prod", "111", "") }
+	g := w.gate()
+	res := gcpSend(g, "gcp.root_project", gcpProjectAsset, nil)
+	if !res.OK() {
+		t.Fatalf("%+v", res)
+	}
+	forms := f.tokenForms()
+	if len(forms) != 1 || forms[0].Get("grant_type") != "refresh_token" || forms[0].Get("scope") != gcpScope || forms[0].Get("refresh_token") != refreshSeed {
+		t.Fatalf("forms %v", forms)
+	}
+	for _, secret := range []string{refreshSeed, secretSeed, "gcp-access-token-1-0123456789"} {
+		if strings.Contains(w.audit.String(), secret) || strings.Contains(gcpSeen(res), secret) {
+			t.Fatalf("leaked %q", secret)
+		}
+	}
+	if strings.Contains(gcpSeen(res), "principal") || !strings.Contains(string(res.Response.Body), `"parent":"none"`) {
+		t.Fatal("an authorized_user credential was given a principal")
+	}
+}
+
+func TestGCPNoCredentialSendsNothing(t *testing.T) {
+	w, f := newGCPWorld(t, gcpProjectAsset)
+	w.env["GOOGLE_APPLICATION_CREDENTIALS"] = "/nonexistent/adc.json"
+	g := w.gate()
+	res := gcpSend(g, "gcp.root_project", gcpProjectAsset, nil)
+	if res.Reason != "no_credentials" || !res.Repeats || len(f.tokenForms()) != 0 || len(f.apiPaths()) != 0 {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestGCPProjectRootBindsOnlyTheDeclaredProject(t *testing.T) {
+	w, f := newGCPWorld(t, gcpProjectAsset)
+	wsAuthorized(t, w)
+	f.reply = func(*http.Request) (int, string) { return 200, gcpProjectBody("other-project", "111", "") }
+	g := w.gate()
+	res := gcpSend(g, "gcp.root_project", gcpProjectAsset, nil)
+	if res.Decision != "unavailable:tenant_binding" || res.Response == nil || res.Response.Body != nil {
+		t.Fatalf("%+v", res)
+	}
+	// Unbound: a project read is refused before anything is sent.
+	before := len(f.apiPaths())
+	if res := gcpSend(g, "gcp.test_detail", gcpProjectAsset, nil); res.Decision != "refused:tenant_binding" || !res.Repeats || len(f.apiPaths()) != before {
+		t.Fatalf("%+v", res)
+	}
+	// A collector never names the project or organization.
+	for _, params := range []map[string]string{{"project": "example-prod"}, {"project": "other-project"}} {
+		if res := gcpSend(g, "gcp.root_project", gcpProjectAsset, params); res.Decision != "refused:tenant_binding" {
+			t.Fatalf("%v: %+v", params, res)
+		}
+	}
+	if res := gcpSend(g, "gcp.root_organization", gcpProjectAsset, nil); res.Decision != "refused:tenant_binding" {
+		t.Fatalf("%+v", res)
+	}
+	// An organization that is not declared is no asset of the gate's.
+	if res := gcpSend(g, "gcp.root_organization", gcpOrgAsset, nil); res.Decision != "refused:out_of_scope" {
+		t.Fatalf("%+v", res)
+	}
+}
+
+// A project the operator did not declare is never bound as a root, even
+// with an organization root declared that Under would place it in.
+func TestGCPUndeclaredProjectIsNoRoot(t *testing.T) {
+	w, f := newGCPWorld(t, gcpOrgAsset)
+	wsAuthorized(t, w)
+	f.reply = gcpOrgReply
+	g := w.gate()
+	for _, op := range []string{"gcp.root_project", "gcp.test_detail"} {
+		if res := gcpSend(g, op, "cloud:gcp:foreign-project", nil); res.Decision != "refused:out_of_scope" || !res.Repeats {
+			t.Fatalf("%s: %+v", op, res)
+		}
+	}
+	if len(f.apiPaths()) != 0 || len(f.tokenForms()) != 0 {
+		t.Fatal("an undeclared project reached Google")
+	}
+}
+
+// A value redact_extra names in the bind summary the gate writes (the
+// service account's email): redacted, the principal dropped, the hit kept.
+func TestGCPBindSummaryIsRedacted(t *testing.T) {
+	w, f := newGCPWorld(t, gcpProjectAsset)
+	w.extra = append(w.extra, `example-sec`)
+	gcpServiceAccount(t, w)
+	f.reply = func(*http.Request) (int, string) { return 200, gcpProjectBody("example-prod", "111", "") }
+	g := w.gate()
+	res := gcpSend(g, "gcp.root_project", gcpProjectAsset, nil)
+	if !res.OK() {
+		t.Fatalf("%+v", res)
+	}
+	if strings.Contains(gcpSeen(res), "example-sec") || strings.Contains(w.audit.String(), "example-sec") {
+		t.Fatal("the redacted email reached the result or the audit log")
+	}
+	var summary map[string]any
+	_ = json.Unmarshal(res.Response.Body, &summary)
+	if _, has := summary["principal"]; has || summary["scopes_known"] != false || summary["project"] != "example-prod" {
+		t.Fatalf("summary %v", summary)
+	}
+	if len(res.Response.Redactions) == 0 || !strings.Contains(w.audit.String(), `"redactions":`) {
+		t.Fatalf("the redaction was not counted: %+v", res.Response.Redactions)
+	}
+}
+
+// gcpOrgReply is an organization of two pages of direct projects (the
+// second empty but for a cursor, then a third), one excluded project, one
+// folder holding one project, and nothing else.
+func gcpOrgReply(r *http.Request) (int, string) {
+	q := r.URL.Query()
+	switch {
+	case r.URL.Path == "/v3/organizations/123456789012":
+		return 200, `{"name":"organizations/123456789012","state":"ACTIVE","displayName":"example.com"}`
+	case r.URL.Path == "/v3/projects" && q.Get("parent") == "organizations/123456789012":
+		switch q.Get("pageToken") {
+		case "":
+			return 200, `{"projects":[` + strings.TrimSuffix(gcpProjectBody("example-prod", "111", "organizations/123456789012"), "") + `,` + gcpProjectBody("example-secret", "222", "organizations/123456789012") + `],"nextPageToken":"p2"}`
+		case "p2":
+			return 200, `{"nextPageToken":"p3"}`
+		case "p3":
+			return 200, `{"projects":[` + gcpProjectBody("example-dev", "333", "organizations/123456789012") + `]}`
+		}
+	case r.URL.Path == "/v3/folders" && q.Get("parent") == "organizations/123456789012":
+		return 200, `{"folders":[{"name":"folders/77","parent":"organizations/123456789012","state":"ACTIVE","displayName":"Team"}]}`
+	case r.URL.Path == "/v3/projects" && q.Get("parent") == "folders/77":
+		return 200, `{"projects":[` + gcpProjectBody("example-team", "444", "folders/77") + `]}`
+	case r.URL.Path == "/v3/folders" && q.Get("parent") == "folders/77":
+		return 200, `{}`
+	case strings.HasSuffix(r.URL.Path, "/detail"):
+		return 200, `{"name":"projects/x"}`
+	}
+	return 404, `{}`
+}
+
+// gcpWalk reads one parent's list whole, page by page.
+func gcpWalk(t *testing.T, g *Gate, op, parent string) []Result {
+	t.Helper()
+	var out []Result
+	req := Request{Op: op, Asset: gcpOrgAsset, Params: map[string]string{"parent": parent}, Stage: "recon"}
+	for range 10 {
+		res := g.Send(context.Background(), req)
+		out = append(out, res)
+		if !res.OK() || res.Response.Population == nil || !res.Response.Population.More {
+			return out
+		}
+		req.NextOf = res.RequestID
+	}
+	return out
+}
+
+func TestGCPOrganizationWalkAdmitsOnlyWhatItReturned(t *testing.T) {
+	w, f := newGCPWorld(t, gcpOrgAsset)
+	w.scope.excluded = map[string]string{"cloud:gcp:example-secret": "exclude[0]"}
+	wsAuthorized(t, w)
+	f.reply = gcpOrgReply
+	g := w.gate()
+	if res := gcpSend(g, "gcp.root_organization", gcpOrgAsset, nil); !res.OK() || !strings.Contains(string(res.Response.Body), `"organization":"123456789012"`) {
+		t.Fatalf("bind: %+v", res)
+	}
+	// Before the walk is whole, no project is read.
+	if res := gcpSend(g, "gcp.test_detail", gcpOrgAsset, map[string]string{"project": "example-prod"}); res.Decision != "unavailable:exclusion_unknown" || !res.Repeats {
+		t.Fatalf("%+v", res)
+	}
+	// A folder the walk has not returned is not a parent.
+	if res := gcpSend(g, "gcp.projects", gcpOrgAsset, map[string]string{"parent": "folders/77"}); res.Decision != "refused:tenant_binding" {
+		t.Fatalf("%+v", res)
+	}
+	pages := gcpWalk(t, g, "gcp.projects", "organizations/123456789012")
+	if len(pages) != 3 {
+		t.Fatalf("paged %d times: %+v", len(pages), pages)
+	}
+	var kept []string
+	for _, p := range pages {
+		var items []map[string]any
+		_ = json.Unmarshal(p.Response.Body, &items)
+		for _, it := range items {
+			kept = append(kept, it["projectId"].(string))
+			if _, ok := it["labels"]; ok {
+				t.Fatal("a dropped field was kept")
+			}
+		}
+	}
+	if !slices.Equal(kept, []string{"example-prod", "example-dev"}) {
+		t.Fatalf("kept %v", kept)
+	}
+	if d := pages[0].Response.Population.Dropped; len(d) != 1 || d[0].Rule != "exclude[0]" || d[0].Count != 1 {
+		t.Fatalf("dropped %+v", d)
+	}
+	if res := gcpSend(g, "gcp.test_detail", gcpOrgAsset, map[string]string{"project": "example-prod"}); res.Decision != "unavailable:exclusion_unknown" {
+		t.Fatalf("the walk is whole before its folders were read: %+v", res)
+	}
+	gcpWalk(t, g, "gcp.folders", "organizations/123456789012")
+	gcpWalk(t, g, "gcp.projects", "folders/77")
+	if res := gcpSend(g, "gcp.test_detail", gcpOrgAsset, map[string]string{"project": "example-team"}); res.Decision != "unavailable:exclusion_unknown" {
+		t.Fatalf("a folder's folders were not read: %+v", res)
+	}
+	gcpWalk(t, g, "gcp.folders", "folders/77")
+	for _, p := range []string{"example-prod", "example-dev", "example-team"} {
+		if res := gcpSend(g, "gcp.test_detail", gcpOrgAsset, map[string]string{"project": p}); !res.OK() {
+			t.Fatalf("%s: %+v", p, res)
+		}
+	}
+	// The excluded project was dropped before anything was stored: the
+	// audit counts it by its exclude entry, never by name.
+	if strings.Contains(w.audit.String(), "example-secret") || strings.Contains(w.audit.String(), gcpCanary) {
+		t.Fatal("the audit log names an excluded project or a dropped field")
+	}
+	tokens := len(f.tokenForms())
+	before := len(f.apiPaths())
+	// Excluded and foreign projects are refused and never sent.
+	for _, tc := range []struct{ project, decision string }{
+		{"example-secret", "refused:excluded"},
+		{"foreign-project", "refused:tenant_binding"},
+	} {
+		if res := gcpSend(g, "gcp.test_detail", gcpOrgAsset, map[string]string{"project": tc.project}); res.Decision != tc.decision {
+			t.Fatalf("%s: %+v", tc.project, res)
+		}
+	}
+	if len(f.apiPaths()) != before || len(f.tokenForms()) != tokens {
+		t.Fatal("a refused project reached Google")
+	}
+	for _, p := range f.apiPaths() {
+		if strings.Contains(p, "example-secret") || strings.Contains(p, "foreign-project") {
+			t.Fatalf("contacted %s", p)
+		}
+	}
+	// A new bind forgets the walk.
+	gcpSend(g, "gcp.root_organization", gcpOrgAsset, nil)
+	if res := gcpSend(g, "gcp.test_detail", gcpOrgAsset, map[string]string{"project": "example-prod"}); res.Decision != "unavailable:exclusion_unknown" {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestGCPWalkCutIsNeverWhole(t *testing.T) {
+	w, f := newGCPWorld(t, gcpOrgAsset)
+	wsAuthorized(t, w)
+	f.reply = func(r *http.Request) (int, string) {
+		if r.URL.Path == "/v3/projects" {
+			// A page that names a project under another parent.
+			return 200, `{"projects":[` + gcpProjectBody("example-prod", "111", "organizations/999") + `]}`
+		}
+		return gcpOrgReply(r)
+	}
+	g := w.gate()
+	gcpSend(g, "gcp.root_organization", gcpOrgAsset, nil)
+	if res := gcpWalk(t, g, "gcp.projects", "organizations/123456789012"); res[0].Decision != "unavailable:malformed_response" {
+		t.Fatalf("%+v", res[0])
+	}
+	f.reply = func(r *http.Request) (int, string) {
+		if r.URL.Path == "/v3/folders" {
+			return 200, `{}`
+		}
+		return gcpOrgReply(r)
+	}
+	gcpWalk(t, g, "gcp.folders", "organizations/123456789012")
+	if res := gcpSend(g, "gcp.test_detail", gcpOrgAsset, map[string]string{"project": "example-prod"}); res.Decision != "unavailable:exclusion_unknown" {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestGCPErrorsAreClassifiedByReason(t *testing.T) {
+	for _, tc := range []struct {
+		name, body   string
+		status       int
+		decision     string
+		reason       string
+		repeatsLater bool
+	}{
+		{"api off in the project read", `{"error":{"code":403,"status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"SERVICE_DISABLED","metadata":{"consumer":"projects/111","service":"cloudresourcemanager.googleapis.com"}}]}}`, 403, "unavailable:api_disabled", "unavailable:api_disabled", false},
+		{"api off in the quota project", `{"error":{"code":403,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"SERVICE_DISABLED","metadata":{"consumer":"projects/764086051850","service":"cloudresourcemanager.googleapis.com"}}]}}`, 403, "unavailable:quota_project", "unavailable:quota_project", true},
+		{"user project denied", `{"error":{"code":403,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"USER_PROJECT_DENIED"}]}}`, 403, "unavailable:quota_project", "unavailable:quota_project", true},
+		{"permission", `{"error":{"code":403,"message":"` + gcpCanary + `","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"IAM_PERMISSION_DENIED","metadata":{"permission":"resourcemanager.projects.get"}}]}}`, 403, "sent", "insufficient_permission:resourcemanager.projects.get", false},
+		{"permission named oddly", `{"error":{"code":403,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"IAM_PERMISSION_DENIED","metadata":{"permission":"x y"}}]}}`, 403, "sent", "insufficient_permission:gcp.test_detail", false},
+		{"token scope", `{"error":{"code":403,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}`, 403, "unavailable:token_scope", "unavailable:token_scope", false},
+		{"unrecognized 403", `{"error":{"code":403,"message":"The caller does not have permission"}}`, 403, "unavailable:forbidden_unrecognized", "unavailable:forbidden_unrecognized", false},
+		{"not json", `<html>denied</html>`, 403, "unavailable:forbidden_unrecognized", "unavailable:forbidden_unrecognized", false},
+		{"rate limit in details", `{"error":{"code":403,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"RATE_LIMIT_EXCEEDED"}]}}`, 403, "sent", "limit_reached", true},
+		{"compute rate limit", `{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}`, 403, "sent", "limit_reached", true},
+		{"server error", `{"error":{"code":500}}`, 500, "unavailable:server_error", "unavailable:server_error", false},
+		{"bad request", `{"error":{"code":400,"status":"INVALID_ARGUMENT"}}`, 400, "unavailable:http_status", "unavailable:http_status", false},
+		{"absent, not asked to exist", `{"error":{"code":404}}`, 404, "sent", "", false},
+		{"storage rate limit", `{"error":{"errors":[{"domain":"usageLimits","reason":"rateLimitExceeded"}]}}`, 429, "sent", "limit_reached", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, f := newGCPWorld(t, gcpProjectAsset)
+			wsAuthorized(t, w)
+			f.reply = func(r *http.Request) (int, string) {
+				if strings.HasSuffix(r.URL.Path, "/detail") {
+					return tc.status, tc.body
+				}
+				return 200, gcpProjectBody("example-prod", "111", "")
+			}
+			g := w.gate()
+			if res := gcpSend(g, "gcp.root_project", gcpProjectAsset, nil); !res.OK() {
+				t.Fatalf("bind %+v", res)
+			}
+			res := gcpSend(g, "gcp.test_detail", gcpProjectAsset, nil)
+			if !strings.HasPrefix(res.Decision, tc.decision) || res.Reason != tc.reason {
+				t.Fatalf("got %s / %s (%s)", res.Decision, res.Reason, res.Detail)
+			}
+			if strings.Contains(gcpSeen(res), gcpCanary) || strings.Contains(w.audit.String(), gcpCanary) {
+				t.Fatal("an error body's text was kept")
+			}
+			next := gcpSend(g, "gcp.test_detail", gcpProjectAsset, nil)
+			if tc.repeatsLater != (strings.HasPrefix(next.Decision, "refused:") || next.Decision == "unavailable:quota_project" && next.Repeats) {
+				t.Fatalf("later read: %+v", next)
+			}
+		})
+	}
+}
+
+func TestGCPUnauthorizedClearsTheBinding(t *testing.T) {
+	w, f := newGCPWorld(t, gcpProjectAsset)
+	wsAuthorized(t, w)
+	calls := 0
+	f.reply = func(r *http.Request) (int, string) {
+		calls++
+		return 200, gcpProjectBody("example-prod", "111", "")
+	}
+	g := w.gate()
+	gcpSend(g, "gcp.root_project", gcpProjectAsset, nil)
+	g.gcp[gcpProjectAsset].credential.value = "Bearer revoked"
+	if res := gcpSend(g, "gcp.test_detail", gcpProjectAsset, nil); res.Reason != "refused" {
+		t.Fatalf("%+v", res)
+	}
+	if res := gcpSend(g, "gcp.test_detail", gcpProjectAsset, nil); res.Decision != "refused:tenant_binding" {
+		t.Fatalf("binding survived a 401: %+v", res)
+	}
+}
+
+func TestGCPExpiredTokenNeedsANewBind(t *testing.T) {
+	w, f := newGCPWorld(t, gcpProjectAsset)
+	wsAuthorized(t, w)
+	f.reply = func(*http.Request) (int, string) { return 200, gcpProjectBody("example-prod", "111", "") }
+	g := w.gate()
+	gcpSend(g, "gcp.root_project", gcpProjectAsset, nil)
+	start := time.Now()
+	g.now = func() time.Time { return start.Add(2 * time.Hour) }
+	if res := gcpSend(g, "gcp.test_detail", gcpProjectAsset, nil); res.Decision != "unavailable:bootstrap_required" || !res.Repeats {
+		t.Fatalf("%+v", res)
+	}
+	if res := gcpSend(g, "gcp.test_detail", gcpProjectAsset, nil); res.Decision != "unavailable:bootstrap_required" {
+		t.Fatalf("%+v", res)
+	}
+	if res := gcpSend(g, "gcp.root_project", gcpProjectAsset, nil); !res.OK() || len(f.tokenForms()) != 2 {
+		t.Fatalf("%+v", res)
+	}
+	if res := gcpSend(g, "gcp.test_detail", gcpProjectAsset, nil); !res.OK() {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestGCPProviderIsPinned(t *testing.T) {
+	if p := providers["gcp"]; !slices.Equal(p.hosts, []string{"cloudresourcemanager.googleapis.com"}) || p.rate != providers["google"].rate || p.concurrency != providers["google"].concurrency {
+		t.Fatalf("%+v", p)
+	}
+	reg, err := NewRegistry(gcpTestOps()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := reg.ops[gcpTokenID]
+	if token == nil || token.Provider != "google" || token.URL != workspaceTokenURL || token.Class != CredentialExchange {
+		t.Fatalf("%+v", token)
+	}
+	for id, c := range reg.ops {
+		if c.Auth == GCPADC && (!c.google || !c.projectFirst || c.Method != GET) {
+			t.Fatalf("%s is not a projected Google GET", id)
+		}
+	}
+}
+
+func TestGCPOpInvariants(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(ops []Op) []Op
+		want string
+	}{
+		{"a POST", func(ops []Op) []Op { ops[0].Method = POST; return ops }, "POST is allowed only"},
+		{"another host", func(ops []Op) []Op {
+			ops[4].URL = "https://compute.googleapis.com/compute/v1/projects/{project}/global/firewalls"
+			return ops
+		}, "not a literal host"},
+		{"gcp without the binding", func(ops []Op) []Op { ops[4].Auth = NoAuth; return ops }, "GCP reads require"},
+		{"the binding elsewhere", func(ops []Op) []Op {
+			ops[4].Provider, ops[4].URL = "google", "https://admin.googleapis.com/v3/projects/{project}/detail"
+			return ops
+		}, "invalid compiled GCP read"},
+		{"a project parameter elsewhere", func(ops []Op) []Op {
+			ops[0].ID, ops[0].Provider, ops[0].Auth, ops[0].URL = "x.read", "google", NoAuth, "https://admin.googleapis.com/v3/projects/{project}"
+			return ops
+		}, "GCP parameters require"},
+		{"another parameter", func(ops []Op) []Op {
+			ops[4].Params = append(ops[4].Params, Param{Name: "page", Type: Count, Optional: true})
+			ops[4].URL += "?page={page}"
+			return ops
+		}, "takes only project"},
+		{"another query", func(ops []Op) []Op { ops[4].URL += "?filter=all"; return ops }, "unsupported GCP query"},
+		{"a list without a parent", func(ops []Op) []Op {
+			ops[4].List = &List{Items: "items", Kind: KindOther, Next: &Pages{Param: "page_token", Field: "nextPageToken"}, MaxPages: 10}
+			ops[4].Params = append(ops[4].Params, Param{Name: "page_token", Type: Cursor, Optional: true})
+			ops[4].URL += "?pageToken={page_token}"
+			return ops
+		}, "takes a parent"},
+		{"eleven pages", func(ops []Op) []Op { ops[2].List.MaxPages = 11; return ops }, "at most 10 pages"},
+		{"a second project walk", func(ops []Op) []Op {
+			second := ops[2]
+			second.ID = "gcp.projects_again"
+			l := *second.List
+			second.List = &l
+			return append(ops, second)
+		}, "already walks"},
+		{"the bind keeps too little", func(ops []Op) []Op { ops[0].Keep = []string{"name"}; return ops }, "keeps its name"},
+		{"a project read naming a parent", func(ops []Op) []Op {
+			ops[4].Params = append(ops[4].Params, Param{Name: "parent", Type: GCPParent})
+			ops[4].URL += "?parent={parent}"
+			return ops
+		}, "names its project and nothing else"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ops := tc.edit(gcpTestOps())
+			_, err := NewRegistry(ops...)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// A mistyped organization number: Google answers 404, which is never
+// "nothing there", and the reason names the permission.
+func TestGCPBindNotShownNamesThePermission(t *testing.T) {
+	w, f := newGCPWorld(t, gcpOrgAsset)
+	wsAuthorized(t, w)
+	f.reply = func(*http.Request) (int, string) { return 404, `{"error":{"code":404,"status":"NOT_FOUND"}}` }
+	g := w.gate()
+	res := g.Send(context.Background(), Request{Op: "gcp.root_organization", Asset: gcpOrgAsset, Stage: "recon", Exists: true})
+	if res.Reason != "insufficient_permission:resourcemanager.organizations.get" {
+		t.Fatalf("%+v", res)
+	}
+}

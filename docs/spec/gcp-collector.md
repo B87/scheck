@@ -4,7 +4,9 @@ The collector for `cloud: gcp:` roots (`internal/collector/gcp`, 0.0.3 G1): what
 reads, what each rule fires on, is disproved by and abstains on, its base severity, and
 what the report never claims. Status: design. It becomes contract as each step of G1
 lands ([ROADMAP.md](../ROADMAP.md), "G1 — GCP collector"); until then it describes the
-target, not the build. No GCP op, binding, collector or rule exists.
+target, not the build. Step 1 is built: the gate's binding (`internal/engagement/gate/gcp.go`), the
+root bind, the organization's hierarchy walk, Recon wiring and the report's area predicate; no
+rule exists.
 
 The maintainer decided its shape on 2026-12-08, from a `security-consultant` define pass
 of that day (rules, severities, coverage, wording, questions), a `modularity` design pass
@@ -117,7 +119,9 @@ project is charged [21]. With a user credential, an API that requires one answer
 `USER_PROJECT_DENIED` or names the missing quota project; the sub-items it stops carry
 `unavailable:quota_project`, whose detail says to use a service account or set
 `quota_project`. Google does not publish which APIs need the header, so *to verify in the
-live test:* which of the declared reads do for a user credential.
+live test:* which of the declared reads do for a user credential. Step 1 sends the header
+never: the gate keeps the place it would be attached, and `quota_project` arrives with the
+declarations in step 5.
 
 **Recommended roles.** The credential holds **Security Reviewer** (`roles/iam.securityReviewer`)
 and **Browser** (`roles/browser`) on the root: the project, or the organization for an
@@ -242,7 +246,9 @@ own resources are never contacted.
 
 **A project declared and also under an organization root** is read once, with the
 organization's root, as a GitHub repository under an organization is. A declared project
-the organization's walk did not return is `not_in_organization`.
+the organization's whole walk did not return is `unavailable:not_in_organization` (the
+report's reason pattern needs the prefix), and the run is incomplete; when the walk was not
+whole, the project carries its root's reason.
 
 **Admission of parameters.** Every request takes only typed parameters, and a parameter
 that names a target resource is admitted only from the *current list read of the same
@@ -257,8 +263,27 @@ project*, as Workspace's user key is admitted from its inventory:
 | service account email | is in the current service account list read of the same project |
 | page cursor | was returned by the same op's previous page |
 
-The names of the types are the implementation's. A caller-supplied value is refused,
-including a correct one; the gate fills every project parameter from its session.
+The names of the types are the implementation's (`GCPProject`, `GCPOrganization`,
+`GCPParent`). The organization, and a project root's project, are filled by the gate from the
+asset: a caller-supplied value is refused (`refused:tenant_binding`), including a correct one.
+Under an organization root the collector names the project, as Workspace's collector names a
+user key from its inventory, and the gate admits it only from the walk's set: only once the
+walk has been read whole (otherwise `unavailable:exclusion_unknown`), and only for an
+`ACTIVE` project (otherwise `unavailable:project_inactive`). A walk's `parent` is the
+organization or a folder the walk returned. A root bind starts the session again: it forgets
+the walk and the page cursors.
+
+**The bind's answer.** The gate checks a root bind's response names the declared root
+(the project's `projectId`, a `projects/<number>` name, a recognized `state` and `parent`;
+the organization's `name`) and gives the collector a summary it writes instead of the
+provider's body: the root, the project number, state and the parent's kind (`organization`,
+`folder` or `none`, never its id), the credential's kind, a service account's email, and the
+token's scopes when Google returned them. The summary is redacted as any body is; when a rule
+matches it, the email is dropped and the scopes are marked unknown, the hit counted. A response
+that names anything else binds nothing (`unavailable:tenant_binding`). Only a declared cloud
+root is an asset of the gate: a request whose asset is not one is `refused:out_of_scope`. A
+permission refusal always names a permission, from Google's error or, when it names none (and
+for a 404 on a read asked to exist), the one the op needs.
 
 **Subjects.** Every gate subject is `cloud:gcp:<project>` or
 `cloud:gcp:organizations/<id>`. Buckets, firewall rules, keys and service accounts are
@@ -276,7 +301,12 @@ list is read for at most 10 pages. The compiled ceiling of provider `"gcp"` is t
 Workspace provider's. A cut marks a kind `Sampled`, so no rule disproves from it. A key
 list is one request per service account and a bucket's policy one per bucket, so a project's
 cost grows with its resources; the request budget that bounds a run is fixed with these
-numbers in step 1.
+numbers in step 1. Decided in step 1 (Open decision 25): one cloud root sends at most
+4,000 requests in a run (`gcp.RequestBudget`, the GitHub collector's figure), counted on
+requests the gate sent; a cut ends the walk `limit_reached` and the population is a lower
+bound. The organization walk is breadth first and stops below Google's folder nesting limit
+of 10 levels, marked `limit_reached` if it ever reaches it. No `pageSize` is sent while its
+maximum is unconfirmed: Google's default page applies, at most 10 pages per list.
 
 **Resume.** Answers to GCP reads are not reused on resume, as Workspace's are not
 ("Principal and resume"): a resume re-reads.
@@ -290,7 +320,9 @@ forwarding rules, Cloud SQL instances, log sinks and the optional organization p
 read. Every op is a compiled request with typed parameters and a cursor; hosts are
 `cloudresourcemanager.googleapis.com`, `compute.googleapis.com`,
 `sqladmin.googleapis.com`, `storage.googleapis.com`, `iam.googleapis.com`,
-`logging.googleapis.com` and `orgpolicy.googleapis.com`, under their own provider
+`logging.googleapis.com` and `orgpolicy.googleapis.com` (step 1 pins only
+`cloudresourcemanager.googleapis.com`; each later step adds its hosts to provider `"gcp"`
+with the ops that read them), under their own provider
 `"gcp"` with its own throttle and ceiling, so a Workspace rate-limit stop does not stop
 GCP. The token exchange stays on `oauth2.googleapis.com` under provider `"google"`.
 
@@ -391,10 +423,13 @@ credential, and whether a 403 with no `ErrorInfo` occurs.
 
 Reason codes (decided 2026-12-08): `unavailable:api_disabled` for a service off in the
 project being read, `unavailable:quota_project` for a problem with the quota or consumer
-project, `not_in_organization` and `unavailable:project_inactive` ("Roots and binding").
-`unavailable:token_scope` and `unavailable:forbidden_unrecognized` are draft names, fixed
-when step 1 registers the codes in the report's reason table ([report.md](report.md),
-"Coverage").
+project, `unavailable:not_in_organization` and `unavailable:project_inactive` ("Roots and
+binding"). Step 1 adopted `unavailable:token_scope` and `unavailable:forbidden_unrecognized`
+and registered them in the report's reason table ([report.md](report.md), "Coverage"). A
+`SERVICE_DISABLED` whose consumer the gate cannot match to the project read (its number is
+not yet known, as on a root bind) is `unavailable:quota_project`, which stops every later GCP
+read of the session. An error's `metadata.service` is kept only when it is one of provider
+`"gcp"`'s pinned hosts, and `metadata.permission` only in the form `service.resource.verb`.
 
 ## Shared rules
 
@@ -1007,7 +1042,7 @@ the role table, running-only firewall matches, subjects and impact sentences, th
 | 16 | Whether G2 adopts Cloud Asset Inventory for addresses, load balancers and Cloud Run | G2's own decision | maintainer, at G2 |
 | 20 | The key that holds Q3's "do not know" answer, and the ids of new fixed not-judged items and of the new reason codes | [engagement.md](engagement.md), "Intake"; `fixed.go`; the report's reason table | maintainer, at step 5 and step 1 |
 | 22 | The organization root's bind read: whether `resourcemanager.organizations.get` is the read and whether Browser holds it | to verify in the live test | maintainer |
-| 25 | The request budget that bounds a run, and the names `unavailable:token_scope` and `unavailable:forbidden_unrecognized` | fixed with the limits in step 1 | maintainer |
+| 25 | The request budget that bounds a run, and the names `unavailable:token_scope` and `unavailable:forbidden_unrecognized` | decided by the implementing session in step 1, to confirm: 4,000 requests per cloud root ("Limits"), and both names as drafted ("Errors") | maintainer, to confirm |
 
 Items marked *unconfirmed* or "to verify in the live test" in the text, and the list under
 "Verification", are open the same way until `make live` is run by the maintainer.

@@ -178,7 +178,11 @@ type AssetInput struct {
 	// and Judged are its rules' verdicts there, each fired one with the
 	// severity chain Analyze gave it.
 	Collector string
-	Judged    []Judgment
+	// Label is the provider name an inventory-reading network collector's
+	// rows print ("GitHub", "Workspace", "GCP"); set, the asset's areas are
+	// worded from what it read rather than as having no collector.
+	Label  string
+	Judged []Judgment
 	// ProbeFrameworkSkipped counts, by finding id, the probes of a framework
 	// not sent because the site's framework was not declared (or unknown):
 	// their sub-items are at most partial.

@@ -148,7 +148,7 @@ func (t *text) header() {
 	if t.r.Run.Resumed {
 		kept := "was kept"
 		if slices.ContainsFunc(t.r.Assets, func(a Asset) bool {
-			return a.Collector != nil && (*a.Collector == "github" || *a.Collector == "workspace")
+			return a.Collector != nil && (*a.Collector == "github" || *a.Collector == "workspace" || *a.Collector == "gcp")
 		}) {
 			kept += " where reuse was allowed"
 		}
@@ -359,6 +359,12 @@ func (t *text) shortfall(s Shortfall) string {
 		}
 		if a.ID == s.Asset && a.Collector != nil && *a.Collector == "github" {
 			return n + ": GitHub inventory was not completed (" + strings.TrimSuffix(clean(s.Detail), ".") + "). The inventory notes show what was read and what remains unknown."
+		}
+		if a.ID == s.Asset && a.Collector != nil && *a.Collector == "gcp" {
+			if s.Reason == "unavailable:not_in_organization" {
+				return n + ": " + strings.TrimSuffix(clean(s.Detail), ".") + ". Nothing was read from it."
+			}
+			return n + ": GCP inventory was not completed (" + t.reasonText(ReasonDetail{Reason: s.Reason}) + "). The notes show what was read and what remains unknown."
 		}
 	}
 	if e := s.Effect; e != nil {
@@ -846,7 +852,7 @@ func (t *text) reasonText(rd ReasonDetail) string {
 		if arg == "workspace_inventory" {
 			return "Workspace inventory was not completed; see inventory notes for the affected reads"
 		}
-		if detail, ok := map[string]string{
+		if detail, ok := map[string]string{ //nolint:gosec // reason phrases, not credentials
 			"not_read":                      "the required read was not collected",
 			"path_unresolved":               "the declared folder could not be resolved on the host (it may not exist), so it was not listed: check app_paths",
 			"no_file_listed":                "no file by these names was listed; a read that stops 4 folders deep, and does not follow links or enter other filesystems, cannot tell none from not looked at",
@@ -894,6 +900,12 @@ func (t *text) reasonText(rd ReasonDetail) string {
 			"mailbox_authorization_expired": "the approval to sign in as mailboxes has ended or has not yet started; renew the approval and update expires, or wait until date, and run again",
 			"forwarding_subdomain":          "forwarding to a subdomain that is not itself a domain of this Workspace was not judged",
 			"api_disabled":                  "Google has not enabled the API this read needs in the credential's project",
+			"quota_project":                 "Google refused to charge the reads to a quota project; use a service account credential, see the notes",
+			"project_inactive":              "the project is not active, so it was not read",
+			"token_scope":                   "the credential's token does not cover the API this read needs",
+			"forbidden_unrecognized":        "Google refused the read for a reason scheck does not recognize; nothing is concluded from it",
+			"not_in_organization":           "the organization's whole hierarchy, as read, does not hold this project",
+			"tenant_binding":                "the provider's answer did not name the declared root, so nothing was bound or read",
 			"listeners":                     "the listening sockets could not be read",
 			"packages":                      "neither the dpkg nor the rpm package database could be read",
 			"packages_partial":              "the package read was cut short or held a half-installed package, so it cannot show a package absent or fixed",
@@ -1788,6 +1800,12 @@ func (t *text) close() {
 			for _, asset := range t.r.Assets {
 				if asset.ID == s.Asset && asset.Collector != nil && *asset.Collector == "workspace" {
 					w = "inventory was not completed"
+				}
+				if asset.ID == s.Asset && asset.Collector != nil && *asset.Collector == "gcp" {
+					w = "inventory was not completed (" + t.reasonText(ReasonDetail{Reason: s.Reason}) + ")"
+					if s.Reason == "unavailable:not_in_organization" {
+						w = "is not in its organization"
+					}
 				}
 			}
 			why = append(why, t.name(s.Asset)+" "+w)

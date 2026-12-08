@@ -314,6 +314,10 @@ func under(id, root string) bool {
 	}
 	kind, val, _ := strings.Cut(root, ":")
 	switch kind {
+	case "cloud":
+		// As the engagement's Under: any gcp project falls under any
+		// organization root; only the gate's session tells them apart.
+		return strings.HasPrefix(val, "gcp:organizations/") && strings.HasPrefix(id, "cloud:gcp:") && !strings.HasPrefix(id, "cloud:gcp:organizations/")
 	case "saas":
 		return strings.HasPrefix(id, "repo:"+val+"/") || strings.HasPrefix(id, root+"/")
 	case "domain":

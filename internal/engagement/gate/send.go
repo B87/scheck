@@ -65,6 +65,9 @@ type Response struct {
 	Matched bool `json:",omitempty"`
 	// hash is the hash of a redacted body that was not kept.
 	hash string
+	// gerr is what a GCP error body named, read from the redacted body
+	// before it was replaced by a fixed one; never kept or persisted.
+	gerr googleError
 }
 
 // TLSInfo is what a handshake showed: the verification result and the
@@ -463,6 +466,11 @@ func (s *sending) roundTrip(ctx context.Context) (Result, *retry) {
 	if a.b.op.Auth == WorkspaceADC && resp.StatusCode == http.StatusUnauthorized {
 		g.workspace[s.r.Asset].dropAuth()
 	}
+	if a.b.op.Auth == GCPADC && resp.StatusCode == http.StatusUnauthorized {
+		// A refused token clears the binding with it
+		// (docs/spec/gcp-collector.md, "Verification").
+		g.gcp[s.r.Asset].dropAuth()
+	}
 	if s.r.exchange != nil || workspaceBootstrapPath(a.b.op.ID) != "" {
 		return s.workspaceResponse(resp)
 	}
@@ -606,6 +614,7 @@ func (g *Gate) pipeline(res *Result, out *Response, a admitted, r Request, resp 
 		}
 		out.Redactions = append(out.Redactions, hits...)
 		sh := g.shape(r, a, redacted, resp.Header)
+		out.Redactions = append(out.Redactions, sh.hits...)
 		if code = sh.code; code == "" {
 			out.Body, out.Population = sh.body, sh.pop
 			p.kept, p.next, p.done = sh.pop != nil, sh.next, sh.done
@@ -636,6 +645,15 @@ func (g *Gate) pipeline(res *Result, out *Response, a admitted, r Request, resp 
 				out.Body = []byte(`{"error":"workflow read did not succeed"}`)
 			} else {
 				out.Body = []byte(`{"error":"metadata read did not succeed"}`)
+			}
+			// A GCP error is classified by its reason, read here from the
+			// redacted body before the body is replaced
+			// (docs/spec/gcp-collector.md, "Errors").
+			if op.Auth == GCPADC && !ok {
+				if redacted, _, err := red.RedactJSON(raw); err == nil {
+					out.gerr = readGoogleError(redacted)
+				}
+				break
 			}
 			// A Google 403 that is a rate limit stays one (docs/spec/scope.md,
 			// "Status codes that mislead"): the fixed body keeps only that.
@@ -781,6 +799,12 @@ func (g *Gate) classify(res *Result, a admitted, r Request, resp *http.Response,
 	if s == 502 || s == 503 || s == 504 {
 		res.end("unavailable:server_error", res.Detail)
 		return &retry{provider: p, after: retryAfter, code: "server_error", detail: fmt.Sprintf("%s answered %d", sourceName(p), s)}
+	}
+	if a.b.op.Auth == GCPADC && s >= 400 && s != 401 {
+		// Classified by the provider's reason before a 403 is read as a
+		// rate limit or a missing permission (docs/spec/gcp-collector.md,
+		// "Errors").
+		return g.classifyGCP(res, a, r, s, retryAfter, out.gerr)
 	}
 	if a.prov.primaryExhausted != nil && a.prov.primaryExhausted(s, h) && !hasRetryAfter {
 		until := resetTime(h)
