@@ -60,6 +60,9 @@ type CoverageGroup struct {
 	// Collapse prints the abstentions with Collapse.Reason as this one line
 	// instead of one line each; they still count as undecided.
 	Collapse *CoverageReason
+	// Absent is the line a group marked not applicable prints: what the
+	// collector read whole and found none of. Empty prints nothing.
+	Absent string
 	// Unassessed names the group in the row's reason when nothing in it was
 	// decided; empty leaves it out.
 	Unassessed string

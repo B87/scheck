@@ -550,7 +550,7 @@ the target:
 | `unavailable:credential_exchange` | Google did not issue the token this read needs |
 | `unavailable:mailbox_credential` | Google did not sign scheck in as some mailboxes |
 | `unavailable:mailbox_unavailable` | Google did not serve some mailboxes' settings |
-| `unavailable:api_disabled` | Google has not enabled the API this read needs in the credential's project |
+| `unavailable:api_disabled` | Google has not enabled the API this read needs (in the project read, or for Workspace in the credential's project) |
 | `unavailable:quota_project` | Google refused to charge the reads to a quota project; use a service account credential, see the notes ([gcp-collector.md](gcp-collector.md), "Errors") |
 | `unavailable:project_inactive` | the project is not active, so it was not read |
 | `unavailable:token_scope` | the credential's token does not cover the API this read needs |
@@ -564,6 +564,11 @@ the target:
 | `unavailable:inherited_policy_not_read` | roles granted on the folder or organization above the project were not read; someone may hold Owner there |
 | `unavailable:admins_not_declared` | who is expected to administer a cloud root cannot be declared in this version, so an expected administrator cannot be told from an unexpected one |
 | `unavailable:people_not_declared` | no people entry names this account, or gives the details this check needs |
+| `unavailable:instance_status` | an instance's state (running or stopped) was not returned or not recognized |
+| `unavailable:shared_vpc_host` | instances use a network of a project this root does not read, whose firewall rules were not read |
+| `unavailable:external_load_balancer` | an external load balancer may forward the port to instances that have no external address; its backends are not read |
+| `unavailable:hierarchical_firewall` | organization, folder and network firewall policies, which can allow or deny traffic before or after a VPC rule, are not read in this version |
+| `unavailable:destination_ranges` | a firewall rule applies only to some destination addresses, and which instance holds which address is not read in this version |
 | `unavailable:mailbox_inactive` | the account list did not report the account active with a mailbox |
 | `unavailable:mailbox_authorization_missing` | the engagement file records no approval for signing in as mailboxes for this asset; to check forwarding, have whoever approves access to staff mailboxes approve it, add `authorization.mailboxes`, and run again |
 | `unavailable:mailbox_authorization_expired` | the approval to sign in as mailboxes has ended or has not yet started; renew the approval and update `expires`, or wait until `date`, and run again |
@@ -861,6 +866,12 @@ repository's permissions were asked for it. Declare the repositories that deploy
 production to judge it." (built, E9 step 8). It is the after-the-fact counterpart of
 Plan's not-judged sentence, and it changes no mark and no exit code.
 
+**A collector's group with nothing to judge.** A sub-item of a collector's coverage plan
+marked not applicable carries, when the collector words one, the same optional `detail`
+string saying what it read whole and found none of (for a GCP root whose Cloud SQL lists
+were all read whole and empty: "Google listed no Cloud SQL instance in <the project p | n
+projects>."); the text prints it on the area row. It changes no mark and no exit code.
+
 **The external, email and web rows, in this build.** A domain root the web
 collector read feeds these rows; a URL root feeds external, web and secrets coverage.
 In the external row each such root has *dangling records*
@@ -1025,7 +1036,7 @@ one id graded differently.
 |---|---|
 | `key` | `{id, asset, subject}`: the join key for acceptance, grouping and comparing runs |
 | `asset_name`, `bound_id` | the `assets` name; for a name found under a domain root and not declared, the name; else the id. The bound id or null. The asset beside it carries `bound_id_source`: `machine_id` (a host's machine identifier), `provider_id` (a tenant's own id) or `hostname` (the fallback for a host whose identifier was unreadable, truncated or hidden by a redaction rule); only the first two name an identity across runs |
-| `subject` | `{kind, key, label, provider_id?, person?}`. `kind` is declared per finding definition (`account`, `org_unit`, `group`, `deploy_key`, `token`, `principal`, `oauth_app`, `service`, `repository`, `workflow`, `branch`, `webhook`, `invitation`, `secret_location`, `dependency_alert`, `dns_name`, `dns_record`, `url`, `origin`, `mail_domain`, `dkim_selector`, `spf_mechanism`, `mail_forward`, `package`, `declaration`, and for GCP `cloud_level`, `cloud_member`, `service_account`). `key` is short and typable, what `accepted_risks[].subject` takes; `label` is what a human needs to recognise it, built only from fields rules read; `provider_id` survives a rename; `person` is the `people` handle when attributed |
+| `subject` | `{kind, key, label, provider_id?, person?}`. `kind` is declared per finding definition (`account`, `org_unit`, `group`, `deploy_key`, `token`, `principal`, `oauth_app`, `service`, `repository`, `workflow`, `branch`, `webhook`, `invitation`, `secret_location`, `dependency_alert`, `dns_name`, `dns_record`, `url`, `origin`, `mail_domain`, `dkim_selector`, `spf_mechanism`, `mail_forward`, `package`, `declaration`, and for GCP `cloud_level`, `cloud_member`, `service_account`, `firewall`, `sql_instance`). `key` is short and typable, what `accepted_risks[].subject` takes; `label` is what a human needs to recognise it, built only from fields rules read; `provider_id` survives a rename; `person` is the `people` handle when attributed |
 | `id`, `title` | `id` is the join key into `scheck explain` |
 | `area` | one of the ten area keys; required on every finding definition |
 | `category` | the collector's own grouping |

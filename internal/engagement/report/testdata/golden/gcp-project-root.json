@@ -4,6 +4,28 @@
     {
       "asset": "cloud:gcp:example-prod",
       "complete": true,
+      "id": "gcp.firewall_admin_port_open",
+      "instances": 1,
+      "reads": [
+        "request:g00000f",
+        "request:g00000i"
+      ],
+      "status": "matched"
+    },
+    {
+      "asset": "cloud:gcp:example-prod",
+      "complete": true,
+      "id": "gcp.firewall_db_port_open",
+      "instances": 0,
+      "reads": [
+        "request:g00000f",
+        "request:g00000i"
+      ],
+      "status": "not_matched"
+    },
+    {
+      "asset": "cloud:gcp:example-prod",
+      "complete": true,
       "id": "gcp.personal_account_member",
       "instances": 0,
       "reads": [
@@ -74,6 +96,36 @@
     },
     {
       "asset": "cloud:gcp:example-prod",
+      "complete": true,
+      "id": "gcp.sql_backups_disabled",
+      "instances": 1,
+      "reads": [
+        "request:g00000s"
+      ],
+      "status": "matched"
+    },
+    {
+      "asset": "cloud:gcp:example-prod",
+      "complete": true,
+      "id": "gcp.sql_public_authorized_networks",
+      "instances": 1,
+      "reads": [
+        "request:g00000s"
+      ],
+      "status": "matched"
+    },
+    {
+      "asset": "cloud:gcp:example-prod",
+      "complete": true,
+      "id": "gcp.sql_ssl_not_required",
+      "instances": 0,
+      "reads": [
+        "request:g00000s"
+      ],
+      "status": "not_matched"
+    },
+    {
+      "asset": "cloud:gcp:example-prod",
       "complete": false,
       "id": "identity.external_admin",
       "instances": 0,
@@ -109,7 +161,7 @@
     {
       "bound_id": null,
       "collector": "gcp",
-      "detail": "GCP inventory, IAM policies, service accounts and keys read; notes and coverage show any unresolved evidence.",
+      "detail": "GCP inventory, IAM policies, service accounts and keys, firewall rules, instances and Cloud SQL instances read; notes and coverage show any unresolved evidence.",
       "id": "cloud:gcp:example-prod",
       "kind": "cloud",
       "name": "prod",
@@ -294,14 +346,6 @@
           "text": "storage buckets and disk snapshots anyone can read"
         },
         {
-          "id": "cloud.databases",
-          "text": "databases with a public address or authorized networks open to anyone"
-        },
-        {
-          "id": "cloud.firewall",
-          "text": "network firewall rules open to the whole internet"
-        },
-        {
           "id": "cloud.org_policies",
           "text": "organization-wide guardrails (organization policies)"
         }
@@ -320,7 +364,12 @@
           "scopes_source": "provider"
         }
       ],
-      "reasons": [],
+      "reasons": [
+        {
+          "detail": "Network firewall rules open to the whole internet",
+          "reason": "unavailable:hierarchical_firewall"
+        }
+      ],
       "sub_items": [
         {
           "asset": "cloud:gcp:example-prod",
@@ -377,6 +426,46 @@
         },
         {
           "asset": "cloud:gcp:example-prod",
+          "judged": [
+            "Databases with a public address or authorized networks open to anyone"
+          ],
+          "mark": "assessed",
+          "name": "Databases with a public address or authorized networks open to anyone",
+          "reasons": [
+            {
+              "detail": "Checked: each Cloud SQL instance's public address, authorized networks and encryption setting in the project example-prod. Not checked: who can sign in to each database",
+              "reason": "no_rule"
+            }
+          ],
+          "rules": [
+            "gcp.sql_public_authorized_networks",
+            "gcp.sql_ssl_not_required"
+          ]
+        },
+        {
+          "asset": "cloud:gcp:example-prod",
+          "judged": [
+            "Network firewall rules open to the whole internet"
+          ],
+          "mark": "partial",
+          "name": "Network firewall rules open to the whole internet",
+          "reasons": [
+            {
+              "detail": "A deny or allow in an organization or folder firewall policy, or in a project's global or regional network firewall policy, can change what a VPC firewall rule lets through, and those policies are not read in this version",
+              "reason": "unavailable:hierarchical_firewall"
+            },
+            {
+              "detail": "Checked: the VPC firewall rules in the project example-prod for the administration and database ports in scheck's list, against the instances behind them, their external addresses and the external forwarding rules. Not checked: whether anything listens on those ports, and load balancers beyond their forwarding rules",
+              "reason": "no_rule"
+            }
+          ],
+          "rules": [
+            "gcp.firewall_admin_port_open",
+            "gcp.firewall_db_port_open"
+          ]
+        },
+        {
+          "asset": "cloud:gcp:example-prod",
           "mark": "not_assessed",
           "name": "Storage buckets",
           "reasons": [
@@ -385,34 +474,15 @@
               "reason": "no_rule"
             }
           ]
-        },
-        {
-          "asset": "cloud:gcp:example-prod",
-          "mark": "not_assessed",
-          "name": "Databases with a public address or authorized networks open to anyone",
-          "reasons": [
-            {
-              "detail": "Cloud SQL instances are not read in this version",
-              "reason": "no_rule"
-            }
-          ]
-        },
-        {
-          "asset": "cloud:gcp:example-prod",
-          "mark": "not_assessed",
-          "name": "Network firewall rules open to the whole internet",
-          "reasons": [
-            {
-              "detail": "Firewall rules and instances are not read in this version",
-              "reason": "no_rule"
-            }
-          ]
         }
       ]
     },
     {
       "area": "data",
-      "mark": "not_assessed",
+      "assets_covered": [
+        "cloud:gcp:example-prod"
+      ],
+      "mark": "partial",
       "not_judged": [
         {
           "id": "data.db_signin",
@@ -453,10 +523,24 @@
           "scopes_source": "provider"
         }
       ],
-      "reasons": [
+      "reasons": [],
+      "sub_items": [
         {
-          "detail": "prod: no GCP rule for this area is built in this version",
-          "reason": "no_rule"
+          "asset": "cloud:gcp:example-prod",
+          "judged": [
+            "Backups of cloud databases"
+          ],
+          "mark": "assessed",
+          "name": "Backups of cloud databases",
+          "reasons": [
+            {
+              "detail": "Checked: whether automated backups are on for each primary Cloud SQL instance in the project example-prod, with point-in-time recovery and deletion protection in the excerpt. Not checked: backup buckets you declared (read in a later version), the data inside databases and buckets (scheck reads settings, never contents), and whether a backup restores",
+              "reason": "no_rule"
+            }
+          ],
+          "rules": [
+            "gcp.sql_backups_disabled"
+          ]
         }
       ]
     },
@@ -715,6 +799,30 @@
         "credentials": [
           "GOOGLE_APPLICATION_CREDENTIALS"
         ],
+        "host": "compute.googleapis.com",
+        "operator": "Google Cloud",
+        "requests": 3,
+        "sent": [
+          "gcp:example-prod"
+        ],
+        "source": "gcp"
+      },
+      {
+        "credentials": [
+          "GOOGLE_APPLICATION_CREDENTIALS"
+        ],
+        "host": "sqladmin.googleapis.com",
+        "operator": "Google Cloud",
+        "requests": 1,
+        "sent": [
+          "gcp:example-prod"
+        ],
+        "source": "gcp"
+      },
+      {
+        "credentials": [
+          "GOOGLE_APPLICATION_CREDENTIALS"
+        ],
         "host": "oauth2.googleapis.com",
         "operator": "Google",
         "requests": 1,
@@ -765,7 +873,7 @@
     "reasons": [
       {
         "code": 1,
-        "why": "5 open findings at or above their asset's threshold"
+        "why": "8 open findings at or above their asset's threshold"
       }
     ],
     "thresholds": {
@@ -979,13 +1087,23 @@
         "asset": "prod",
         "by_subject": true,
         "date": "2026-12-08",
-        "expires": "2027-06-06",
+        "expires": "2027-03-08",
         "id": "gcp.sa_editor",
         "needs_people": true,
         "reason": "",
         "subject": "gcp:example-prod/members/serviceAccount:111-compute@developer.gserviceaccount.com"
       },
-      "adjustments": [],
+      "adjustments": [
+        {
+          "by": "collector",
+          "delta": "+1",
+          "rule": "attribute:runs_workload",
+          "source": {
+            "excerpt": "web in example-prod (RUNNING) runs as 111-compute@developer.gserviceaccount.com with the cloud-platform scope",
+            "observation": "g00000i"
+          }
+        }
+      ],
       "area": "cloud",
       "asset_name": "prod",
       "bound_id": null,
@@ -1009,9 +1127,7 @@
         "id": "gcp.sa_editor",
         "subject": "gcp:example-prod/members/serviceAccount:111-compute@developer.gserviceaccount.com"
       },
-      "not_checked": [
-        "Whether a VM runs as this account with the cloud-platform scope was not read (the instance list is not read in this version), so the raise for a running workload was not applied."
-      ],
+      "not_checked": [],
       "remediation": {
         "summary": "Remove Editor from this account. Give the workloads that use it their own service account with only the roles they need. Google grants Editor to the default compute account automatically in older projects; new organizations turn that off."
       },
@@ -1021,7 +1137,7 @@
           "request:g000002"
         ]
       },
-      "severity": "medium",
+      "severity": "high",
       "severity_base": "medium",
       "status": "open",
       "subject": {
@@ -1030,6 +1146,140 @@
         "label": "111-compute@developer.gserviceaccount.com on gcp:example-prod"
       },
       "title": "A service account holds Editor",
+      "why_here": [
+        "A VM runs as this account with the cloud-platform scope, so this ranks one step higher."
+      ]
+    },
+    {
+      "accept_template": {
+        "accepted_by": "",
+        "accepted_by_candidates": [],
+        "asset": "prod",
+        "by_subject": true,
+        "date": "2026-12-08",
+        "expires": "2027-03-08",
+        "id": "gcp.sql_public_authorized_networks",
+        "needs_people": true,
+        "reason": "",
+        "subject": "gcp:example-prod/sql/main"
+      },
+      "adjustments": [],
+      "area": "cloud",
+      "asset_name": "prod",
+      "bound_id": null,
+      "category": "network",
+      "evidence": [
+        {
+          "asset": "cloud:gcp:example-prod",
+          "collected_at": "2026-12-08T12:00:00Z",
+          "excerpt": "main has a public IPv4 address and lets 0.0.0.0/0 connect directly; it requires encrypted connections (ENCRYPTED_ONLY).",
+          "kind": "observed",
+          "observation": "g00000s",
+          "principal": "service account scheck@example-sec.iam.gserviceaccount.com",
+          "request": "g00000s"
+        }
+      ],
+      "exposure_finding": false,
+      "id": "gcp.sql_public_authorized_networks",
+      "impact": "Anyone on the internet can try to sign in to this database directly. Its database passwords are the only protection; a guessed, reused or leaked one gives the data.",
+      "key": {
+        "asset": "cloud:gcp:example-prod",
+        "id": "gcp.sql_public_authorized_networks",
+        "subject": "gcp:example-prod/sql/main"
+      },
+      "not_checked": [
+        "Who can sign in to the database, and with which passwords, was not read."
+      ],
+      "remediation": {
+        "summary": "Remove the wide authorized network. Connect through the Cloud SQL Auth Proxy or connectors, which check Google Cloud permissions before any database password, or give the instance a private address only."
+      },
+      "rule": {
+        "kind": "single_fact",
+        "reads": [
+          "request:g00000s"
+        ]
+      },
+      "severity": "high",
+      "severity_base": "high",
+      "status": "open",
+      "subject": {
+        "key": "gcp:example-prod/sql/main",
+        "kind": "sql_instance",
+        "label": "main in example-prod"
+      },
+      "title": "A Cloud SQL database accepts connections from a wide range of the internet",
+      "why_here": [
+        "This is the standard rating: it is about how the records are set up, which nothing you declared changes."
+      ]
+    },
+    {
+      "accept_template": {
+        "accepted_by": "",
+        "accepted_by_candidates": [],
+        "asset": "prod",
+        "by_subject": true,
+        "date": "2026-12-08",
+        "expires": "2027-06-06",
+        "id": "gcp.firewall_admin_port_open",
+        "needs_people": true,
+        "reason": "",
+        "subject": "gcp:example-prod/firewalls/default-allow-ssh"
+      },
+      "adjustments": [],
+      "area": "cloud",
+      "asset_name": "prod",
+      "bound_id": null,
+      "category": "network",
+      "evidence": [
+        {
+          "asset": "cloud:gcp:example-prod",
+          "collected_at": "2026-12-08T12:00:00Z",
+          "excerpt": "default-allow-ssh (network default, priority 1000) allows tcp:22 (SSH) from 0.0.0.0/0 to every instance on the network. It lets the internet reach tcp:22 (SSH) on web in example-prod, each running with an external IPv4 address.",
+          "kind": "observed",
+          "observation": "g00000f",
+          "principal": "service account scheck@example-sec.iam.gserviceaccount.com",
+          "request": "g00000f"
+        },
+        {
+          "asset": "cloud:gcp:example-prod",
+          "collected_at": "2026-12-08T12:00:00Z",
+          "excerpt": "default-allow-ssh (network default, priority 1000) allows tcp:22 (SSH) from 0.0.0.0/0 to every instance on the network. It lets the internet reach tcp:22 (SSH) on web in example-prod, each running with an external IPv4 address.",
+          "kind": "observed",
+          "observation": "g00000i",
+          "principal": "service account scheck@example-sec.iam.gserviceaccount.com",
+          "request": "g00000i"
+        }
+      ],
+      "exposure_finding": false,
+      "id": "gcp.firewall_admin_port_open",
+      "impact": "Anyone on the internet can try to connect to the administration service named below on the instances listed. Automated login attempts start within minutes of an address appearing; then one weak or leaked password, or one unpatched service, is enough.",
+      "key": {
+        "asset": "cloud:gcp:example-prod",
+        "id": "gcp.firewall_admin_port_open",
+        "subject": "gcp:example-prod/firewalls/default-allow-ssh"
+      },
+      "not_checked": [
+        "Whether anything listens on the port, and its own sign-in, were not read; a deny in an organization, folder or network firewall policy (not read in this version) could still block it."
+      ],
+      "remediation": {
+        "summary": "Allow SSH and RDP only from Identity-Aware Proxy (35.235.240.0/20) and connect with `gcloud compute ssh --tunnel-through-iap`, or only from your office or VPN addresses. Delete `default-allow-ssh` and `default-allow-rdp` if you do not use them."
+      },
+      "rule": {
+        "kind": "single_fact",
+        "reads": [
+          "request:g00000f",
+          "request:g00000i"
+        ]
+      },
+      "severity": "medium",
+      "severity_base": "medium",
+      "status": "open",
+      "subject": {
+        "key": "gcp:example-prod/firewalls/default-allow-ssh",
+        "kind": "firewall",
+        "label": "default-allow-ssh in example-prod"
+      },
+      "title": "A firewall rule lets the whole internet reach an administration port",
       "why_here": [
         "This is the standard rating: it is about how the records are set up, which nothing you declared changes."
       ]
@@ -1093,6 +1343,68 @@
       "why_here": [
         "This is the standard rating: it is about how the records are set up, which nothing you declared changes."
       ]
+    },
+    {
+      "accept_template": {
+        "accepted_by": "",
+        "accepted_by_candidates": [],
+        "asset": "prod",
+        "by_subject": true,
+        "date": "2026-12-08",
+        "expires": "2027-06-06",
+        "id": "gcp.sql_backups_disabled",
+        "needs_people": true,
+        "reason": "",
+        "subject": "gcp:example-prod/sql/main"
+      },
+      "adjustments": [],
+      "area": "data",
+      "asset_name": "prod",
+      "bound_id": null,
+      "category": "integrity",
+      "evidence": [
+        {
+          "asset": "cloud:gcp:example-prod",
+          "collected_at": "2026-12-08T12:00:00Z",
+          "excerpt": "main is a primary instance with automated backups off. Also: point-in-time recovery is off; deletion protection is off.",
+          "kind": "observed",
+          "observation": "g00000s",
+          "principal": "service account scheck@example-sec.iam.gserviceaccount.com",
+          "request": "g00000s"
+        }
+      ],
+      "exposure_finding": false,
+      "id": "gcp.sql_backups_disabled",
+      "impact": "If this database's data is deleted, corrupted, or encrypted by an attacker, Google Cloud has no automated copy to restore it from.",
+      "key": {
+        "asset": "cloud:gcp:example-prod",
+        "id": "gcp.sql_backups_disabled",
+        "subject": "gcp:example-prod/sql/main"
+      },
+      "not_checked": [
+        "Backups you make another way (exports, dumps) were not read; whether a backup restores was not tested."
+      ],
+      "remediation": {
+        "summary": "Turn on automated backups and point-in-time recovery. Turn on deletion protection: deleting an instance also deletes its automated backups unless you choose to keep them. If you also export dumps, keep them in another project, so that one compromised Owner cannot delete both."
+      },
+      "rule": {
+        "kind": "single_fact",
+        "reads": [
+          "request:g00000s"
+        ]
+      },
+      "severity": "medium",
+      "severity_base": "medium",
+      "status": "open",
+      "subject": {
+        "key": "gcp:example-prod/sql/main",
+        "kind": "sql_instance",
+        "label": "main in example-prod"
+      },
+      "title": "Automated backups are off for a Cloud SQL database",
+      "why_here": [
+        "This is the standard rating: it is about how the records are set up, which nothing you declared changes."
+      ]
     }
   ],
   "incomplete": [],
@@ -1103,7 +1415,7 @@
       "source": "cloud:gcp:example-prod"
     },
     {
-      "detail": "Project bound; Check reads its IAM policy, service accounts and keys.",
+      "detail": "Project bound; Check reads its IAM policy, service accounts and keys, firewall rules, instances, forwarding rules and Cloud SQL instances.",
       "kind": "gcp_inventory",
       "source": "cloud:gcp:example-prod"
     },
@@ -1119,6 +1431,11 @@
     },
     {
       "detail": "These accounts hold Owner or Editor in gcp:example-prod: alice@example.com (roles/owner on gcp:example-prod); bob.dev@gmail.com (roles/owner on gcp:example-prod). Who is expected to hold them cannot be declared for a cloud root in this version, so none was judged expected or unexpected.",
+      "kind": "gcp_inventory",
+      "source": "cloud:gcp:example-prod"
+    },
+    {
+      "detail": "allow-postgres in example-prod opens tcp:5432 (PostgreSQL) to the internet, but no instance is behind it now; delete it, or narrow it before one is.",
       "kind": "gcp_inventory",
       "source": "cloud:gcp:example-prod"
     }
@@ -1151,8 +1468,8 @@
     "areas": {
       "assessed": 0,
       "not_applicable": 0,
-      "not_assessed": 8,
-      "partial": 2,
+      "not_assessed": 7,
+      "partial": 3,
       "total": 10
     },
     "below": {
@@ -1251,10 +1568,10 @@
         "person": null,
         "rank": 4,
         "rank_basis": [
-          "severity:medium",
+          "severity:high",
           "area:cloud"
         ],
-        "severity": "medium",
+        "severity": "high",
         "title": "A service account holds Editor"
       },
       {
@@ -1262,31 +1579,31 @@
           "cloud:gcp:example-prod"
         ],
         "ids": [
-          "gcp.sa_key_user_managed"
+          "gcp.sql_public_authorized_networks"
         ],
         "keys": [
           {
             "asset": "cloud:gcp:example-prod",
-            "id": "gcp.sa_key_user_managed",
-            "subject": "gcp:example-prod/serviceAccounts/deploy@example-prod.iam.gserviceaccount.com"
+            "id": "gcp.sql_public_authorized_networks",
+            "subject": "gcp:example-prod/sql/main"
           }
         ],
         "kind": "finding_id",
         "person": null,
         "rank": 5,
         "rank_basis": [
-          "severity:medium",
+          "severity:high",
           "area:cloud"
         ],
-        "severity": "medium",
-        "title": "A service account has a long-lived key"
+        "severity": "high",
+        "title": "A Cloud SQL database accepts connections from a wide range of the internet"
       }
     ],
     "matters_most": [],
-    "more": 0,
+    "more": 3,
     "rules": {
-      "decided": 9,
-      "selected": 10,
+      "decided": 14,
+      "selected": 15,
       "without_evidence": 1
     }
   }

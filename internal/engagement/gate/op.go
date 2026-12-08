@@ -226,6 +226,20 @@ type List struct {
 	// tenant's domains, are read from these only, never from a contact
 	// address a user put on file.
 	UserIDs []string
+	// Scoped is the per-scope array of a Google aggregated list: Items is
+	// then an object keyed by scope (a zone or a region), each scope
+	// holding this array and an optional warning. The gate flattens the
+	// scopes' items before redaction; a scope's warning other than
+	// NO_RESULTS_ON_PAGE on an empty scope leaves the page incomplete
+	// ("scope_warning") (docs/spec/gcp-collector.md, "Reads and
+	// projections", "Pages"). Only a GCP read declares it.
+	Scoped string
+	// Warnings is a top-level array whose non-empty presence says the
+	// provider left part of the population out (an aggregated list's
+	// unreachables, Cloud SQL's warnings): the page is incomplete
+	// ("provider_warning"), and the array is never kept. Only a GCP read
+	// declares it.
+	Warnings string
 	// Next says how the list pages; nil for a list read in one response.
 	Next *Pages
 	// MaxPages is the most pages the gate reads; a list with pages left
@@ -897,6 +911,11 @@ func (c *compiled) validateBody() error {
 	case KindRepo, KindUser, KindOrgUnit, KindProject, KindOther, KindName:
 	default:
 		return fmt.Errorf("item kind %q is unknown", l.Kind)
+	}
+	for _, f := range []string{l.Scoped, l.Warnings} {
+		if f != "" && (op.Auth != GCPADC || !fieldPath.MatchString(f) || strings.Contains(f, ".")) {
+			return errors.New("only a GCP read declares a scoped array or a warnings field, each a top-level name")
+		}
 	}
 	if (l.Kind == KindName) != (l.Names != "") {
 		return errors.New("a list of name records, and only one, declares its names field")

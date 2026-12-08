@@ -42,9 +42,10 @@ const (
 	roleOwner  = "roles/owner"
 	roleEditor = "roles/editor"
 
-	// notWorkload is gcp.sa_editor's raise not applied: it needs the
-	// instance list, which this build does not read.
-	notWorkload = "Whether a VM runs as this account with the cloud-platform scope was not read (the instance list is not read in this version), so the raise for a running workload was not applied."
+	// notWorkload is gcp.sa_editor's raise not applied because an instance
+	// list was not read whole: an instance running as the account may not
+	// have been seen.
+	notWorkload = "Not every instance list of the root was read whole, so whether a VM runs as this account with the cloud-platform scope was not settled, and the raise for a running workload was not applied."
 )
 
 func init() {
@@ -69,8 +70,8 @@ func init() {
 		def(IDSAEditor, "A service account holds Editor", finding.AreaCloud, finding.SevMedium, "cloud_member", "Editor held by service accounts",
 			"Anything that runs as this service account, and anyone holding one of its keys, can create, change and delete almost every resource in the project and read most of its data. A flaw in one application running as it becomes control of the project.",
 			"Remove Editor from this account. Give the workloads that use it their own service account with only the roles they need. Google grants Editor to the default compute account automatically in older projects; new organizations turn that off.",
-			// Needs the instance list (G1 step 3): never carried in this
-			// build, so never applied (notWorkload).
+			// From the instance lists (G1 step 3): a running VM runs as the
+			// account with the cloud-platform scope.
 			finding.AttributeRaise{Name: "runs_workload", Delta: +1, Why: "A VM runs as this account with the cloud-platform scope, so this ranks one step higher."}),
 		def(IDPersonalAccountMember, "A personal Google account has access to a company cloud project", finding.AreaIdentity, finding.SevMedium, "account", "personal Google accounts with access",
 			"This access does not follow your company's sign-in rules. You cannot require 2-step verification for it, see how it signs in, or remove it by suspending the person's work account when they leave.",
@@ -92,7 +93,8 @@ func init() {
 func RuleIDs() []string {
 	return []string{IDPublicAdminBinding, IDPublicBinding, IDSAOwner, IDSAEditor,
 		finding.IDIdentityUnexpectedAdmin, finding.IDIdentityUnattributedAdmin, finding.IDIdentityExternalAdmin,
-		IDPersonalAccountMember, IDProjectWithoutOrganization, IDSAKeyUserManaged}
+		IDPersonalAccountMember, IDProjectWithoutOrganization, IDSAKeyUserManaged,
+		IDFirewallAdminPortOpen, IDFirewallDBPortOpen, IDSQLPublicAuthorizedNetworks, IDSQLSSLNotRequired, IDSQLBackupsDisabled}
 }
 
 // Person is a declared person as the IAM rules read them: a handle, the
@@ -119,6 +121,9 @@ type Context struct {
 	Declared map[string]string
 	// MattersMost are the projects under the root data.matters_most names.
 	MattersMost []string
+	// Backups are where data.backups says the backups are, as written:
+	// shown in gcp.sql_backups_disabled's excerpt, never a disproval.
+	Backups []string
 }
 
 func (c Context) zone() *time.Location {
@@ -377,17 +382,21 @@ func Judge(e Evidence, asset string, c Context) []finding.Judgment {
 	if e.Check == nil {
 		return out
 	}
+	wl := workloadsOf(e)
 	for _, l := range lv.all {
 		owner := asset
 		if l.project != "" {
 			owner = c.owner(l.project, asset)
 		}
 		out = append(out, publicJudgments(l, owner)...)
-		out = append(out, serviceAccountRoles(l, owner)...)
+		out = append(out, serviceAccountRoles(l, owner, wl)...)
 	}
 	out = append(out, identityJudgments(e, asset, c, lv)...)
 	out = append(out, personalJudgments(e, asset, c, lv)...)
 	out = append(out, keyJudgments(e, asset, c, lv)...)
+	fw, _ := firewallJudgments(e, asset, c)
+	out = append(out, fw...)
+	out = append(out, sqlJudgments(e, asset, c)...)
 	return out
 }
 
@@ -455,7 +464,7 @@ func publicJudgments(l level, owner string) []finding.Judgment {
 
 // serviceAccountRoles are gcp.sa_owner and gcp.sa_editor on one level: one
 // judgment per account holding the role, or one disproval for the level.
-func serviceAccountRoles(l level, owner string) []finding.Judgment {
+func serviceAccountRoles(l level, owner string, wl workloads) []finding.Judgment {
 	p := l.policy
 	at := p.Read.CollectedAt
 	var out []finding.Judgment
@@ -489,7 +498,15 @@ func serviceAccountRoles(l level, owner string) []finding.Judgment {
 			if ok, why := settled(gs); !ok {
 				j.Verdict, j.Reason = abstained, why
 			} else if rule.id == IDSAEditor {
-				j.NotChecked = []string{notWorkload}
+				// The raise for a running workload, from the instance
+				// lists; never applied from one not read whole unless a VM
+				// that runs as the account was seen.
+				switch run := wl.runs[address]; {
+				case run != "":
+					j.Attributes = []finding.Attribute{{Name: "runs_workload", Ref: finding.Ref{Observation: wl.reads[address], Excerpt: run}}}
+				case !wl.whole:
+					j.NotChecked = []string{notWorkload}
+				}
 			}
 			if strings.HasSuffix(address, "-compute@developer.gserviceaccount.com") {
 				j.Excerpt += " This is the default compute service account."
@@ -864,6 +881,12 @@ func Notes(e Evidence, asset string, c Context) []Note {
 	if !c.AdminsDeclared && len(people) > 0 {
 		root := strings.TrimPrefix(asset, "cloud:")
 		note("These accounts hold Owner or Editor in " + root + ": " + strings.Join(people, "; ") + ". Who is expected to hold them cannot be declared for a cloud root in this version, so none was judged expected or unexpected.")
+	}
+	// The firewall rules' readout: a dormant rule, and one that reaches
+	// only stopped instances (docs/spec/gcp-collector.md, "Network").
+	_, fwNotes := firewallJudgments(e, asset, c)
+	for _, n := range fwNotes {
+		note(n)
 	}
 	return out
 }

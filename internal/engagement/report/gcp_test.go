@@ -23,6 +23,8 @@ func gcpInput(assets ...AssetInput) Input {
 		Egress: &EgressInput{Sources: []SourceInput{
 			{Source: "gcp", Operator: "Google Cloud", Host: "cloudresourcemanager.googleapis.com", Requests: 5, Sent: []string{assets[0].ID}, Credentials: []string{"GOOGLE_APPLICATION_CREDENTIALS"}},
 			{Source: "gcp", Operator: "Google Cloud", Host: "iam.googleapis.com", Requests: 3, Sent: []string{assets[0].ID}, Credentials: []string{"GOOGLE_APPLICATION_CREDENTIALS"}},
+			{Source: "gcp", Operator: "Google Cloud", Host: "compute.googleapis.com", Requests: 3, Sent: []string{assets[0].ID}, Credentials: []string{"GOOGLE_APPLICATION_CREDENTIALS"}},
+			{Source: "gcp", Operator: "Google Cloud", Host: "sqladmin.googleapis.com", Requests: 1, Sent: []string{assets[0].ID}, Credentials: []string{"GOOGLE_APPLICATION_CREDENTIALS"}},
 			{Source: "google", Operator: "Google", Host: "oauth2.googleapis.com", Requests: 1, Sent: []string{assets[0].ID}, Credentials: []string{"GOOGLE_APPLICATION_CREDENTIALS"}}}}}
 }
 
@@ -34,6 +36,14 @@ func gcpRead(id string) gcp.Read {
 
 func gcpPolicy(level, id string, bindings ...gcp.IAMBinding) gcp.PolicyRead {
 	return gcp.PolicyRead{Level: level, Read: gcpRead(id), Bindings: bindings, Whole: true}
+}
+
+// gcpLists are a project's step 3 lists, each read whole by one request.
+func gcpLists(p *gcp.ProjectRead, id string, fws []gcp.Firewall, vms []gcp.Instance, sql []gcp.SQLInstance) {
+	p.Firewalls = gcp.ListRead[gcp.Firewall]{Items: fws, Complete: true, Reads: []gcp.Read{gcpRead(id + "f")}}
+	p.Instances = gcp.ListRead[gcp.Instance]{Items: vms, Complete: true, Reads: []gcp.Read{gcpRead(id + "i")}}
+	p.ForwardingRules = gcp.ListRead[gcp.ForwardingRule]{Items: []gcp.ForwardingRule{}, Complete: true, Reads: []gcp.Read{gcpRead(id + "r")}}
+	p.SQL = gcp.ListRead[gcp.SQLInstance]{Items: sql, Complete: true, Reads: []gcp.Read{gcpRead(id + "s")}}
 }
 
 func gcpWith(a *AssetInput, e gcp.Evidence, c gcp.Context) {
@@ -52,11 +62,11 @@ func gcpWith(a *AssetInput, e gcp.Evidence, c gcp.Context) {
 func gcpProjectRoot(*testing.T) Input {
 	const asset = "cloud:gcp:example-prod"
 	a := AssetInput{Name: "prod", ID: asset, Kind: "cloud", Root: true, Status: "collected", Collector: "gcp", Label: "GCP", InventoryRead: true,
-		Detail:           "GCP inventory, IAM policies, service accounts and keys read; notes and coverage show any unresolved evidence.",
+		Detail:           "GCP inventory, IAM policies, service accounts and keys, firewall rules, instances and Cloud SQL instances read; notes and coverage show any unresolved evidence.",
 		NetworkPrincipal: &Principal{Identity: "service account scheck@example-sec.iam.gserviceaccount.com", Scopes: []string{"https://www.googleapis.com/auth/cloud-platform"}, ScopesSource: "provider"},
 		InventoryNotes: []Note{
 			{Kind: "gcp_inventory", Source: asset, Detail: "Read as service account scheck@example-sec.iam.gserviceaccount.com. Google returned the token's scopes as https://www.googleapis.com/auth/cloud-platform; effective permissions were not tested."},
-			{Kind: "gcp_inventory", Source: asset, Detail: "Project bound; Check reads its IAM policy, service accounts and keys."},
+			{Kind: "gcp_inventory", Source: asset, Detail: "Project bound; Check reads its IAM policy, service accounts and keys, firewall rules, instances, forwarding rules and Cloud SQL instances."},
 		}}
 	const deploy, compute = "deploy@example-prod.iam.gserviceaccount.com", "111-compute@developer.gserviceaccount.com"
 	e := gcp.Evidence{Binding: gcp.Binding{Project: "example-prod", Number: "111", Parent: "none", State: "ACTIVE", Read: gcpRead("g000001")},
@@ -71,8 +81,23 @@ func gcpProjectRoot(*testing.T) Input {
 				{Email: deploy, Read: gcpRead("g000004"), Whole: true, Keys: []gcp.Key{{ID: "abc123", Type: "USER_MANAGED", Origin: "GOOGLE_PROVIDED", ValidAfter: "2024-03-02T10:00:00Z", ValidBefore: "9999-12-31T23:59:59Z", Disabled: new(false)}}},
 				{Email: compute, Read: gcpRead("g000005"), Whole: true},
 			}}},
-			Selection: finding.Selection{Kind: "projects", Unit: "projects", Read: 1, InScope: 1, Budget: gcp.RequestBudget, Spent: 4}},
+			Selection: finding.Selection{Kind: "projects", Unit: "projects", Read: 1, InScope: 1, Budget: gcp.RequestBudget, Spent: 8}},
 	}
+	// SSH open to the internet on a running VM that runs as the default
+	// compute account with the cloud-platform scope, a database rule with
+	// no instance behind it, and a Cloud SQL instance open to everyone with
+	// backups off.
+	const network = "projects/example-prod/global/networks/default"
+	prio, off, on := 1000, false, true
+	gcpLists(&e.Check.Projects[0], "g00000",
+		[]gcp.Firewall{
+			{Name: "default-allow-ssh", Network: network, Direction: "INGRESS", Priority: &prio, Disabled: &off, SourcesGiven: true, SourceRanges: []string{"0.0.0.0/0"}, Allowed: []gcp.PortRule{{Protocol: "tcp", Ports: []string{"22"}}}},
+			{Name: "allow-postgres", Network: network, Direction: "INGRESS", Priority: &prio, Disabled: &off, SourcesGiven: true, SourceRanges: []string{"0.0.0.0/0"}, TargetTags: []string{"db"}, Allowed: []gcp.PortRule{{Protocol: "tcp", Ports: []string{"5432"}}}},
+		},
+		[]gcp.Instance{{Project: "example-prod", Name: "web", Zone: "europe-west1-b", Status: "RUNNING", Interfaces: []gcp.Interface{{Network: network, External4: &on, External6: &off}},
+			Accounts: []gcp.VMAccount{{Email: compute, Scopes: []string{"https://www.googleapis.com/auth/cloud-platform"}}}}},
+		[]gcp.SQLInstance{{Name: "main", Type: "CLOUD_SQL_INSTANCE", HasIPConfig: true, IPv4: &on, HasNetworks: true, Networks: []string{"0.0.0.0/0"}, SSLMode: "ENCRYPTED_ONLY",
+			HasBackup: true, Backups: &off, PITR: &off, DeletionProtection: &off}})
 	gcpWith(&a, e, gcp.Context{People: []gcp.Person{{Handle: "alice", Addresses: []string{"alice@example.com"}, Kind: "employee"}}})
 	return graded(gcpInput(a))
 }
@@ -83,11 +108,11 @@ func gcpProjectRoot(*testing.T) Input {
 func gcpOrganizationRoot(*testing.T) Input {
 	const org = "cloud:gcp:organizations/123456789012"
 	a := AssetInput{Name: "org", ID: org, Kind: "cloud", Root: true, Status: "collected", Collector: "gcp", Label: "GCP", InventoryRead: true,
-		Detail:           "GCP inventory, IAM policies, service accounts and keys read; notes and coverage show any unresolved evidence.",
+		Detail:           "GCP inventory, IAM policies, service accounts and keys, firewall rules, instances and Cloud SQL instances read; notes and coverage show any unresolved evidence.",
 		NetworkPrincipal: &Principal{Identity: "a user credential (application default credentials)", ScopesSource: "unknown"},
 		InventoryNotes: []Note{
 			{Kind: "gcp_inventory", Source: org, Detail: "Read as a user credential (application default credentials). Returned credential permissions are unknown; effective permissions were not tested."},
-			{Kind: "gcp_inventory", Source: org, Detail: "Organization hierarchy read: projects 3; folders 1; excluded by your exclude entries 1. Check reads the IAM policies of the organization, its folders and each project, and each project's service accounts and keys."},
+			{Kind: "gcp_inventory", Source: org, Detail: "Organization hierarchy read: projects 3; folders 1; excluded by your exclude entries 1. Check reads the IAM policies of the organization, its folders and each project, and each project's service accounts and keys, firewall rules, instances, forwarding rules and Cloud SQL instances."},
 		}}
 	e := gcpOrgEvidence()
 	gcpWith(&a, e, gcp.Context{Declared: map[string]string{"example-prod": "cloud:gcp:example-prod"}})
@@ -101,7 +126,9 @@ func gcpOrganizationRoot(*testing.T) Input {
 // gcpOrgEvidence is the organization root's evidence after Check.
 func gcpOrgEvidence() gcp.Evidence {
 	project := func(id, n string, policy gcp.PolicyRead) gcp.ProjectRead {
-		return gcp.ProjectRead{ID: id, Number: n, Parent: "organization", Policy: policy, Accounts: gcp.AccountsRead{Complete: true, Items: []gcp.ServiceAccount{}, Reads: []gcp.Read{gcpRead("g1" + n)}}}
+		p := gcp.ProjectRead{ID: id, Number: n, Parent: "organization", Policy: policy, Accounts: gcp.AccountsRead{Complete: true, Items: []gcp.ServiceAccount{}, Reads: []gcp.Read{gcpRead("g1" + n)}}}
+		gcpLists(&p, "g2"+n, []gcp.Firewall{}, []gcp.Instance{}, []gcp.SQLInstance{})
+		return p
 	}
 	folder := gcp.PolicyRead{Level: "gcp:folders/7", Read: gcp.Read{RequestID: "g000011", Decision: "sent", Status: 403, Reason: "insufficient_permission:resourcemanager.folders.getIamPolicy", Sent: true}}
 	return gcp.Evidence{Binding: gcp.Binding{Organization: "123456789012", State: "ACTIVE", Read: gcpRead("g000001")},
@@ -217,7 +244,10 @@ func TestGCPJudgmentsReachTheReport(t *testing.T) {
 	want := map[string]string{
 		"gcp.project_without_organization gcp:example-prod":                                                    "high",
 		"gcp.public_binding gcp:example-prod":                                                                  "high",
-		"gcp.sa_editor gcp:example-prod/members/serviceAccount:111-compute@developer.gserviceaccount.com":      "medium",
+		"gcp.sa_editor gcp:example-prod/members/serviceAccount:111-compute@developer.gserviceaccount.com":      "high",
+		"gcp.firewall_admin_port_open gcp:example-prod/firewalls/default-allow-ssh":                            "medium",
+		"gcp.sql_public_authorized_networks gcp:example-prod/sql/main":                                         "high",
+		"gcp.sql_backups_disabled gcp:example-prod/sql/main":                                                   "medium",
 		"gcp.sa_key_user_managed gcp:example-prod/serviceAccounts/deploy@example-prod.iam.gserviceaccount.com": "medium",
 		"identity.unattributed_admin bob.dev@gmail.com":                                                        "high",
 	}
@@ -225,13 +255,24 @@ func TestGCPJudgmentsReachTheReport(t *testing.T) {
 		t.Fatalf("%v exit %d", got, r.Exit.Code)
 	}
 	cloud := row(t, r, string(finding.AreaCloud))
-	if cloud.Mark != "partial" || slices.ContainsFunc(cloud.NotJudged, func(i FixedItem) bool { return i.ID == "cloud.admin_service_accounts" || i.ID == "cloud.keys" }) {
+	if cloud.Mark != "partial" || slices.ContainsFunc(cloud.NotJudged, func(i FixedItem) bool {
+		return i.ID == "cloud.admin_service_accounts" || i.ID == "cloud.keys" || i.ID == "cloud.databases" || i.ID == "cloud.firewall"
+	}) {
 		t.Fatalf("%+v", cloud)
 	}
-	for _, area := range []finding.Area{finding.AreaData, finding.AreaLogging} {
-		if rw := row(t, r, string(area)); rw.Mark != "not_assessed" || !strings.Contains(rw.Reasons[0].Detail, "no GCP rule for this area is built") {
-			t.Fatalf("%s: %+v", area, rw)
+	// The firewall group stays partial: hierarchical policies are not read.
+	for _, si := range cloud.SubItems {
+		if si.Name == "Network firewall rules open to the whole internet" && (si.Mark != "partial" || !slices.ContainsFunc(si.Reasons, func(rd ReasonDetail) bool { return rd.Reason == "unavailable:hierarchical_firewall" })) {
+			t.Fatalf("%+v", si)
 		}
+	}
+	// Backups of Cloud SQL feed the data row; the backups item stays on its
+	// fixed list (declared backup buckets are not read yet).
+	if rw := row(t, r, string(finding.AreaData)); rw.Mark != "partial" || !slices.ContainsFunc(rw.NotJudged, func(i FixedItem) bool { return i.ID == "data.backups" }) {
+		t.Fatalf("data: %+v", rw)
+	}
+	if rw := row(t, r, string(finding.AreaLogging)); rw.Mark != "not_assessed" || !strings.Contains(rw.Reasons[0].Detail, "no GCP rule for this area is built") {
+		t.Fatalf("logging: %+v", rw)
 	}
 	org := build(gcpOrganizationRoot(t))
 	validate(t, schema(t), org)
@@ -298,7 +339,28 @@ func TestGCPBudgetCutReachesTheReport(t *testing.T) {
 	if err := WriteText(&text, r, Options{Verbose: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if cut != 3 || r.Exit.Code != 2 || !strings.Contains(text.String(), "1 of 3 projects") {
+	if cut != 5 || r.Exit.Code != 2 || !strings.Contains(text.String(), "1 of 3 projects") {
 		t.Fatalf("%d cut sub-items, exit %d\n%s", cut, r.Exit.Code, text.String())
+	}
+}
+
+// Every Cloud SQL list read whole and empty: the database groups are not
+// applicable and say why, in the JSON sub-item and on the row.
+func TestGCPNoCloudSQLInstanceIsSaid(t *testing.T) {
+	r := build(gcpOrganizationRoot(t))
+	validate(t, schema(t), r)
+	const want = "Google listed no Cloud SQL instance in 3 projects."
+	for _, area := range []finding.Area{finding.AreaCloud, finding.AreaData} {
+		rw := row(t, r, string(area))
+		if !slices.ContainsFunc(rw.SubItems, func(si SubItem) bool { return si.Mark == "not_applicable" && si.Detail == want }) {
+			t.Fatalf("%s: %+v", area, rw.SubItems)
+		}
+	}
+	var b bytes.Buffer
+	if err := WriteText(&b, r, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(b.String(), want) != 2 {
+		t.Fatal(b.String())
 	}
 }

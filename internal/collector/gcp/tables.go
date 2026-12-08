@@ -1,9 +1,12 @@
 package gcp
 
 import (
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/b87/scheck/internal/ports"
 )
 
 // Versioned data the IAM rules read (docs/spec/gcp-collector.md, "Shared
@@ -123,4 +126,82 @@ func roleText(role string) string {
 var absentMeans = map[string]bool{
 	"service_account.disabled": true,
 	"key.disabled":             true,
+}
+
+// PortsVersion versions the firewall rules' port tables and source breadth
+// (docs/spec/gcp-collector.md, "Shared rules", "Versioned data"): SSH and
+// the breadth threshold are the collector's own; the administration and
+// database ports are the shared table's (internal/ports), whose version it
+// carries, so a port added for the host rules is added here too.
+const PortsVersion = "gcp-ports:2026-12-08:" + ports.Version
+
+// breadthMax is the source breadth threshold: a range of /8 or shorter is
+// the whole internet for the firewall and authorized-network rules.
+const breadthMax = 8
+
+// portService is one service a firewall rule may open: its name as a
+// finding prints it, its protocol and ports, and whether it has no
+// sign-in by default.
+type portService struct {
+	name, proto     string
+	ports           []int
+	unauthenticated bool
+}
+
+// adminServices are the administration ports: SSH, then the shared
+// table's remote-administration services that have a fixed port (Jupyter
+// has none, so no firewall rule names it).
+func adminServices() []portService {
+	out := []portService{{name: "SSH", proto: "tcp", ports: []int{22}}}
+	for _, s := range ports.Admin() {
+		if len(s.Ports) > 0 {
+			out = append(out, portService{name: s.Name, proto: s.Proto, ports: s.Ports, unauthenticated: s.Unauthenticated})
+		}
+	}
+	return out
+}
+
+// databaseServices are the shared table's database ports.
+func databaseServices() []portService {
+	var out []portService
+	for _, s := range ports.Databases() {
+		out = append(out, portService{name: s.Name, proto: s.Proto, ports: s.Ports, unauthenticated: s.Unauthenticated})
+	}
+	return out
+}
+
+// notInternet are address ranges a packet from the internet never carries
+// as its source: a range wholly inside one is not "the whole internet",
+// however short its prefix.
+var notInternet = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("169.254.0.0/16"), netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"), netip.MustParsePrefix("fc00::/7"), netip.MustParsePrefix("fe80::/10"), netip.MustParsePrefix("::1/128"),
+}
+
+// sourceRange reads a range as Google writes it (an address or a prefix);
+// ok is false for anything else.
+func sourceRange(s string) (netip.Prefix, bool) {
+	if p, err := netip.ParsePrefix(s); err == nil {
+		return p.Masked(), true
+	}
+	if a, err := netip.ParseAddr(s); err == nil {
+		return netip.PrefixFrom(a, a.BitLen()), true
+	}
+	return netip.Prefix{}, false
+}
+
+// wideRange says a range is the whole internet by PortsVersion: a prefix
+// of breadthMax bits or shorter, not wholly inside private or reserved
+// space.
+func wideRange(p netip.Prefix) bool {
+	if p.Bits() > breadthMax {
+		return false
+	}
+	for _, n := range notInternet {
+		if n.Addr().Is4() == p.Addr().Is4() && n.Bits() <= p.Bits() && n.Contains(p.Addr()) {
+			return false
+		}
+	}
+	return true
 }

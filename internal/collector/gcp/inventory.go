@@ -381,7 +381,7 @@ func (e *Evidence) finish() {
 		if b.State != "ACTIVE" {
 			note("The project's state is " + b.State + ", so nothing in it is read.")
 		}
-		note("Project bound; Check reads its IAM policy, service accounts and keys.")
+		note("Project bound; Check reads its IAM policy, service accounts and keys, firewall rules, instances, forwarding rules and Cloud SQL instances.")
 		return
 	}
 	count := fmt.Sprintf("%d", len(e.Projects.Items))
@@ -392,7 +392,7 @@ func (e *Evidence) finish() {
 	if e.Excluded > 0 {
 		detail += fmt.Sprintf("; excluded by your exclude entries %d", e.Excluded)
 	}
-	note(detail + ". Check reads the IAM policies of the organization, its folders and each project, and each project's service accounts and keys.")
+	note(detail + ". Check reads the IAM policies of the organization, its folders and each project, and each project's service accounts and keys, firewall rules, instances, forwarding rules and Cloud SQL instances.")
 	if !e.Projects.Complete {
 		why := "a list was not read whole"
 		switch e.Cut {

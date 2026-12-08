@@ -4,6 +4,26 @@
     {
       "asset": "cloud:gcp:example-prod",
       "complete": true,
+      "id": "gcp.firewall_admin_port_open",
+      "instances": 0,
+      "reads": [
+        "request:g21f"
+      ],
+      "status": "not_matched"
+    },
+    {
+      "asset": "cloud:gcp:example-prod",
+      "complete": true,
+      "id": "gcp.firewall_db_port_open",
+      "instances": 0,
+      "reads": [
+        "request:g21f"
+      ],
+      "status": "not_matched"
+    },
+    {
+      "asset": "cloud:gcp:example-prod",
+      "complete": true,
       "id": "gcp.public_admin_binding",
       "instances": 0,
       "reads": [
@@ -38,6 +58,28 @@
       "instances": 0,
       "reads": [
         "request:g000012"
+      ],
+      "status": "not_matched"
+    },
+    {
+      "asset": "cloud:gcp:organizations/123456789012",
+      "complete": true,
+      "id": "gcp.firewall_admin_port_open",
+      "instances": 0,
+      "reads": [
+        "request:g23f",
+        "request:g24f"
+      ],
+      "status": "not_matched"
+    },
+    {
+      "asset": "cloud:gcp:organizations/123456789012",
+      "complete": true,
+      "id": "gcp.firewall_db_port_open",
+      "instances": 0,
+      "reads": [
+        "request:g23f",
+        "request:g24f"
       ],
       "status": "not_matched"
     },
@@ -162,7 +204,7 @@
     {
       "bound_id": null,
       "collector": "gcp",
-      "detail": "GCP inventory, IAM policies, service accounts and keys read; notes and coverage show any unresolved evidence.",
+      "detail": "GCP inventory, IAM policies, service accounts and keys, firewall rules, instances and Cloud SQL instances read; notes and coverage show any unresolved evidence.",
       "id": "cloud:gcp:organizations/123456789012",
       "kind": "cloud",
       "name": "org",
@@ -384,14 +426,6 @@
           "text": "storage buckets and disk snapshots anyone can read"
         },
         {
-          "id": "cloud.databases",
-          "text": "databases with a public address or authorized networks open to anyone"
-        },
-        {
-          "id": "cloud.firewall",
-          "text": "network firewall rules open to the whole internet"
-        },
-        {
           "id": "cloud.org_policies",
           "text": "organization-wide guardrails (organization policies)"
         }
@@ -411,6 +445,10 @@
         {
           "detail": "Access granted to anyone on the project, folder or organization; Administrator roles held by service accounts, including the default ones",
           "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy"
+        },
+        {
+          "detail": "Network firewall rules open to the whole internet",
+          "reason": "unavailable:hierarchical_firewall"
         },
         {
           "detail": "gone",
@@ -478,6 +516,44 @@
         },
         {
           "asset": "cloud:gcp:organizations/123456789012",
+          "detail": "Google listed no Cloud SQL instance in 3 projects.",
+          "mark": "not_applicable",
+          "name": "Databases with a public address or authorized networks open to anyone",
+          "reasons": [
+            {
+              "detail": "Checked: each Cloud SQL instance's public address, authorized networks and encryption setting in 3 projects. Not checked: who can sign in to each database",
+              "reason": "no_rule"
+            }
+          ],
+          "rules": [
+            "gcp.sql_public_authorized_networks",
+            "gcp.sql_ssl_not_required"
+          ]
+        },
+        {
+          "asset": "cloud:gcp:organizations/123456789012",
+          "judged": [
+            "Network firewall rules open to the whole internet"
+          ],
+          "mark": "partial",
+          "name": "Network firewall rules open to the whole internet",
+          "reasons": [
+            {
+              "detail": "A deny or allow in an organization or folder firewall policy, or in a project's global or regional network firewall policy, can change what a VPC firewall rule lets through, and those policies are not read in this version",
+              "reason": "unavailable:hierarchical_firewall"
+            },
+            {
+              "detail": "Checked: the VPC firewall rules in 3 projects for the administration and database ports in scheck's list, against the instances behind them, their external addresses and the external forwarding rules. Not checked: whether anything listens on those ports, and load balancers beyond their forwarding rules",
+              "reason": "no_rule"
+            }
+          ],
+          "rules": [
+            "gcp.firewall_admin_port_open",
+            "gcp.firewall_db_port_open"
+          ]
+        },
+        {
+          "asset": "cloud:gcp:organizations/123456789012",
           "mark": "not_assessed",
           "name": "Storage buckets",
           "reasons": [
@@ -486,33 +562,15 @@
               "reason": "no_rule"
             }
           ]
-        },
-        {
-          "asset": "cloud:gcp:organizations/123456789012",
-          "mark": "not_assessed",
-          "name": "Databases with a public address or authorized networks open to anyone",
-          "reasons": [
-            {
-              "detail": "Cloud SQL instances are not read in this version",
-              "reason": "no_rule"
-            }
-          ]
-        },
-        {
-          "asset": "cloud:gcp:organizations/123456789012",
-          "mark": "not_assessed",
-          "name": "Network firewall rules open to the whole internet",
-          "reasons": [
-            {
-              "detail": "Firewall rules and instances are not read in this version",
-              "reason": "no_rule"
-            }
-          ]
         }
       ]
     },
     {
       "area": "data",
+      "assets_covered": [
+        "cloud:gcp:organizations/123456789012",
+        "cloud:gcp:example-prod"
+      ],
       "mark": "not_assessed",
       "not_judged": [
         {
@@ -553,12 +611,25 @@
       ],
       "reasons": [
         {
-          "detail": "org: no GCP rule for this area is built in this version; prod: no GCP rule for this area is built in this version",
-          "reason": "no_rule"
-        },
-        {
           "detail": "gone",
           "reason": "unavailable:not_in_organization"
+        }
+      ],
+      "sub_items": [
+        {
+          "asset": "cloud:gcp:organizations/123456789012",
+          "detail": "Google listed no Cloud SQL instance in 3 projects.",
+          "mark": "not_applicable",
+          "name": "Backups of cloud databases",
+          "reasons": [
+            {
+              "detail": "Checked: whether automated backups are on for each primary Cloud SQL instance in 3 projects, with point-in-time recovery and deletion protection in the excerpt. Not checked: backup buckets you declared (read in a later version), the data inside databases and buckets (scheck reads settings, never contents), and whether a backup restores",
+              "reason": "no_rule"
+            }
+          ],
+          "rules": [
+            "gcp.sql_backups_disabled"
+          ]
         }
       ]
     },
@@ -818,6 +889,30 @@
         "credentials": [
           "GOOGLE_APPLICATION_CREDENTIALS"
         ],
+        "host": "compute.googleapis.com",
+        "operator": "Google Cloud",
+        "requests": 3,
+        "sent": [
+          "gcp:organizations/123456789012"
+        ],
+        "source": "gcp"
+      },
+      {
+        "credentials": [
+          "GOOGLE_APPLICATION_CREDENTIALS"
+        ],
+        "host": "sqladmin.googleapis.com",
+        "operator": "Google Cloud",
+        "requests": 1,
+        "sent": [
+          "gcp:organizations/123456789012"
+        ],
+        "source": "gcp"
+      },
+      {
+        "credentials": [
+          "GOOGLE_APPLICATION_CREDENTIALS"
+        ],
         "host": "oauth2.googleapis.com",
         "operator": "Google",
         "requests": 1,
@@ -1050,7 +1145,7 @@
         "subject": "gcp:example-prod/members/serviceAccount:app@example-prod.iam.gserviceaccount.com"
       },
       "not_checked": [
-        "Whether a VM runs as this account with the cloud-platform scope was not read (the instance list is not read in this version), so the raise for a running workload was not applied."
+        "Not every instance list of the root was read whole, so whether a VM runs as this account with the cloud-platform scope was not settled, and the raise for a running workload was not applied."
       ],
       "remediation": {
         "summary": "Remove Editor from this account. Give the workloads that use it their own service account with only the roles they need. Google grants Editor to the default compute account automatically in older projects; new organizations turn that off."
@@ -1090,7 +1185,7 @@
       "source": "cloud:gcp:organizations/123456789012"
     },
     {
-      "detail": "Organization hierarchy read: projects 3; folders 1; excluded by your exclude entries 1. Check reads the IAM policies of the organization, its folders and each project, and each project's service accounts and keys.",
+      "detail": "Organization hierarchy read: projects 3; folders 1; excluded by your exclude entries 1. Check reads the IAM policies of the organization, its folders and each project, and each project's service accounts and keys, firewall rules, instances, forwarding rules and Cloud SQL instances.",
       "kind": "gcp_inventory",
       "source": "cloud:gcp:organizations/123456789012"
     },
@@ -1214,8 +1309,8 @@
     "matters_most": [],
     "more": 0,
     "rules": {
-      "decided": 9,
-      "selected": 12,
+      "decided": 13,
+      "selected": 16,
       "without_evidence": 3
     }
   }

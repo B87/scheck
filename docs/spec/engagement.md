@@ -1671,7 +1671,9 @@ host-collector.md §7.1), `fw.ufw`, `fw.nft`, `fw.firewalld`, `fw.iptables_backe
 the host's `expected_services`. The host's `exposure` is the severity table's input, not the
 rule's.
 
-*The database table* (`DatabasesVersion` 2026-10-31) names the processes by the kernel's
+*The database table* (`DatabasesVersion` `2026-10-31+ports:2026-12-08`: its ports and
+names come from the shared port list `internal/ports`, which the GCP firewall rule reads too)
+names the processes by the kernel's
 command name (15 characters, as `ss` prints it) and the ports they use:
 
 | Process | Ports |
@@ -1954,8 +1956,8 @@ services instead of databases, and it needs no declaration: a service in the tab
 listens beyond loopback with nothing in front of it is reported whatever
 `expected_services` says. It judges Linux hosts and reads what R1 reads (`net.listeners`,
 the four firewall readings, `os.release`, the host's `expected_services`); a macOS host
-gets no verdict. Its table is versioned data (`SensitiveServicesVersion`, `2026-10-24.2`;
-a change to it changes the version). A listener matches on the process name the kernel
+gets no verdict. Its table is versioned data (`SensitiveServicesVersion`, `2026-10-24.2+ports:2026-12-08`, its ports, protocols and
+names from the shared port list `internal/ports`; a change to either changes the version). A listener matches on the process name the kernel
 shows (cut at 15 characters) and, where the row lists ports, on the port:
 
 | Class | Process | Port | `unauthenticated_default` +1 |

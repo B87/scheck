@@ -114,8 +114,9 @@ func tierCounts(order []SelectedProject, n int) []finding.SelectionTier {
 }
 
 // Checked is what Check read of a root: the organization's and its
-// folders' policies, and each selected project's policy, service accounts
-// and keys, in Plan's order.
+// folders' policies, and each selected project's policy, service accounts,
+// keys, firewall rules, instances, forwarding rules and Cloud SQL
+// instances, in Plan's order.
 type Checked struct {
 	Organization *PolicyRead   `json:"organization,omitempty"`
 	Folders      []PolicyRead  `json:"folders,omitempty"`
@@ -143,6 +144,7 @@ func (c *Checked) reads() []Read {
 		for _, k := range p.Keys {
 			out = append(out, k.Read)
 		}
+		out = slices.Concat(out, p.Firewalls.Reads, p.Instances.Reads, p.ForwardingRules.Reads, p.SQL.Reads)
 	}
 	return out
 }
@@ -156,6 +158,12 @@ type ProjectRead struct {
 	Policy   PolicyRead   `json:"policy"`
 	Accounts AccountsRead `json:"service_accounts"`
 	Keys     []KeyList    `json:"keys,omitempty"`
+	// The network and database reads of step 3: each list as read, empty
+	// with no reads when Check stopped before it.
+	Firewalls       ListRead[Firewall]       `json:"firewalls"`
+	Instances       ListRead[Instance]       `json:"instances"`
+	ForwardingRules ListRead[ForwardingRule] `json:"forwarding_rules"`
+	SQL             ListRead[SQLInstance]    `json:"sql_instances"`
 }
 
 // AccountsRead is a project's service account list.
@@ -181,7 +189,8 @@ func stop(r Read) bool {
 
 // CollectProjects is Check for one root: the organization's and its
 // folders' policies, then each selected project in Plan's order, each
-// project's policy, service accounts and keys before the next project,
+// project's policy, service accounts, keys, firewall rules, instances,
+// forwarding rules and Cloud SQL instances before the next project,
 // within what RequestBudget leaves after Recon. It gives no verdict.
 func CollectProjects(ctx context.Context, g Sender, t Target, e Evidence, sel ProjectSelection) Evidence {
 	c := &Checked{Projects: []ProjectRead{}}
@@ -232,7 +241,8 @@ func CollectProjects(ctx context.Context, g Sender, t Target, e Evidence, sel Pr
 		if org {
 			params["project"] = sp.ID
 		}
-		pr := ProjectRead{ID: sp.ID, Number: sp.Number, Parent: sp.Parent, Accounts: AccountsRead{Items: []ServiceAccount{}, Reads: []Read{}}}
+		pr := ProjectRead{ID: sp.ID, Number: sp.Number, Parent: sp.Parent, Accounts: AccountsRead{Items: []ServiceAccount{}, Reads: []Read{}},
+			Firewalls: emptyList[Firewall](), Instances: emptyList[Instance](), ForwardingRules: emptyList[ForwardingRule](), SQL: emptyList[SQLInstance]()}
 		res, ok := send(gate.Request{Op: OpProjectIAM, Asset: t.Asset, Stage: t.Stage, Params: params})
 		if !ok {
 			break
@@ -265,6 +275,27 @@ func CollectProjects(ctx context.Context, g Sender, t Target, e Evidence, sel Pr
 			if stop(kl.Read) {
 				c.Cut = kl.Read.Reason
 			}
+		}
+		// Then the network and database reads, cheapest first: the
+		// firewall rules, the instances and forwarding rules they reach,
+		// and the Cloud SQL instances (docs/spec/gcp-collector.md, "Reads
+		// and projections"). A failure here is that family's; only a cut
+		// that ends every later read stops the project.
+		lp := map[string]string{}
+		if org {
+			lp["project"] = sp.ID
+		}
+		if c.Cut == "" {
+			pr.Firewalls = readList(OpFirewalls, t, lp, send, c, decodeFirewall)
+		}
+		if c.Cut == "" {
+			pr.Instances = readList(OpInstances, t, lp, send, c, decodeInstance(sp.ID))
+		}
+		if c.Cut == "" {
+			pr.ForwardingRules = readList(OpForwardingRules, t, lp, send, c, decodeForwardingRule)
+		}
+		if c.Cut == "" {
+			pr.SQL = readList(OpSQLInstances, t, lp, send, c, decodeSQLInstance)
 		}
 		c.Projects = append(c.Projects, pr)
 		if c.Cut == "" {
@@ -331,3 +362,5 @@ func listAccounts(t Target, params map[string]string, send func(gate.Request) (g
 		req.NextOf = res.RequestID
 	}
 }
+
+func emptyList[T any]() ListRead[T] { return ListRead[T]{Items: []T{}, Reads: []Read{}} }

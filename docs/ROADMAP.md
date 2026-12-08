@@ -2464,8 +2464,9 @@ the feature a company pays for a second time: comparing two runs. Still rules on
 ### G1 — GCP collector
 
 **Status: in progress.** The specification (step 0) is
-[spec/gcp-collector.md](spec/gcp-collector.md). Steps 1 and 2 are built: the binding, the
-hierarchy walk, the `getIamPolicy` class and the IAM rules; steps 3 to 5 are not.
+[spec/gcp-collector.md](spec/gcp-collector.md). Steps 1 to 3 are built: the binding, the
+hierarchy walk, the `getIamPolicy` class, the IAM rules, and the firewall and Cloud SQL rules;
+steps 4 and 5 are not.
 
 **Delivers:** a declared list of read API calls over the services' own current `GET`
 lists, plus two reviewed read-only `POST` classes. Rules for: IAM bindings to
@@ -2511,8 +2512,7 @@ passes of that day where these differ):
    area predicate; no rules.
 2. **IAM rules:** public bindings, service account roles, the identity ids on the cloud
    asset, personal accounts, no organization, keys. Built; its own decisions are in the
-   spec's "As built in step 2". Carried: `gcp.sa_editor`'s `runs_workload` raise (step 3,
-   the instance list); the scanning credential's own key (the bind summary does not carry
+   spec's "As built in step 2". Carried: the scanning credential's own key (the bind summary does not carry
    `private_key_id`); the `object_delete` list (step 4); `access.admins` for a cloud root and
    `people[].google` (step 5); confirming in the live test that a service account's and a
    key's absent `disabled` means false (decided 2026-12-08 from Google's proto3 JSON mapping
@@ -2520,7 +2520,33 @@ passes of that day where these differ):
    Google's published list; the excerpt "a service account of the excluded project <id>"
    for a binding that names an excluded project's service account (`spec/gcp-collector.md`,
    "Roots and binding", "Exclusion"), not yet produced.
-3. **Firewall and Cloud SQL rules.**
+3. **Firewall and Cloud SQL rules.** Built; its own decisions are in the spec's "As built
+   in step 3", among them the shared port list `internal/ports` (open decision 7, closed)
+   and `gcp.sa_editor`'s `runs_workload` raise from the instance lists. Carried: every
+   recognized-absence question of the Compute and Cloud SQL fields (`disabled`,
+   `ipv4Enabled`, `authorizedNetworks`, `sslMode`, `backupConfiguration`) and the shape of
+   the aggregated lists' warnings, to the live test (step 5); a rule with no source field
+   (abstains until pinned); `data.backups[].resource` in the backups excerpt (step 4, with
+   the locator; step 3 shows `data.backups[].where` as written); hierarchical and network firewall
+   policies and load balancer backends (not read in G1: a standing gap and an abstention).
+   Carried from the step 3 review (2026-12-08), not fixed:
+   - a deny at the same priority as the allow abstains (conservative) until Google's
+     tie-break is pinned;
+   - `runs_workload` cites the project's first instance list read (`Instances.Reads[0]`),
+     not the page that held the instance;
+   - a deny with no source field is skipped while an allow with none abstains, an
+     asymmetry to settle with the live test of what the API returns for such a rule;
+   - mapping `destinationRanges` to instance addresses (a deny that carries it never
+     blocks; an allow that carries it abstains `unavailable:destination_ranges`);
+   - a dormant-rule disproval's wording says "no instance … is one of its targets" when a
+     stopped target has no external address of the rule's IP version (the verdict is
+     right, the sentence is not);
+   - `wideRange` counts `::/8`, `224.0.0.0/4` and `240.0.0.0/4` as the internet, and two
+     deny ranges that together cover the allow's source are not read as blocking (both
+     conservative);
+   - with no Cloud SQL instance listed, the Data stores row reads "checked in part" under
+     a project root and "not checked" under an organization root (the shared marking
+     rules, not GCP's).
 4. **Storage, backups and logging rules.**
 5. **The credential warning, the declarations and the interview** (Q1 to Q4, whose wording
    the `client` subagent checks), coverage wording, the example under `docs/examples/`,

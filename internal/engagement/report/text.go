@@ -899,7 +899,12 @@ func (t *text) reasonText(rd ReasonDetail) string {
 			"mailbox_authorization_missing": "the engagement file records no approval for signing in as mailboxes for this asset; to check forwarding, have whoever approves access to staff mailboxes approve it, add authorization.mailboxes, and run again",
 			"mailbox_authorization_expired": "the approval to sign in as mailboxes has ended or has not yet started; renew the approval and update expires, or wait until date, and run again",
 			"forwarding_subdomain":          "forwarding to a subdomain that is not itself a domain of this Workspace was not judged",
-			"api_disabled":                  "Google has not enabled the API this read needs in the credential's project",
+			"api_disabled":                  "Google has not enabled the API this read needs (in the project read, or for Workspace in the credential's project)",
+			"instance_status":               "an instance's state (running or stopped) was not returned or not recognized",
+			"shared_vpc_host":               "instances use a network of a project this root does not read, whose firewall rules were not read",
+			"external_load_balancer":        "an external load balancer may forward the port to instances that have no external address; its backends are not read",
+			"hierarchical_firewall":         "organization, folder and network firewall policies, which can allow or deny traffic before or after a VPC rule, are not read in this version",
+			"destination_ranges":            "a firewall rule applies only to some destination addresses, and which instance holds which address is not read in this version",
 			"quota_project":                 "Google refused to charge the reads to a quota project; use a service account credential, see the notes",
 			"project_inactive":              "the project is not active, so it was not read",
 			"token_scope":                   "the credential's token does not cover the API this read needs",
@@ -983,7 +988,8 @@ func planReason(reason string) bool {
 		return strings.Contains(arg, ".")
 	case "unavailable":
 		return slices.Contains([]string{"workspace_evidence", "needs_service_account", "credential_exchange", "mailbox_credential", "mailbox_unavailable", "mailbox_inactive", "mailbox_authorization_missing", "mailbox_authorization_expired", "forwarding_subdomain", "oauth_unclassified", "api_disabled",
-			"gcp_evidence", "gcp_inventory", "iam_condition", "group_members", "inherited_policy_not_read", "admins_not_declared", "people_not_declared"}, arg)
+			"gcp_evidence", "gcp_inventory", "iam_condition", "group_members", "inherited_policy_not_read", "admins_not_declared", "people_not_declared",
+			"instance_status", "shared_vpc_host", "external_load_balancer", "hierarchical_firewall", "destination_ranges"}, arg)
 	}
 	return false
 }

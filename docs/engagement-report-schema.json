@@ -213,7 +213,7 @@
                 "rules": { "type": "array", "items": { "type": "string" } },
                 "judged": { "type": "array", "items": { "type": "string" }, "description": "What the rules that decided judge: an assessed area rests on these and nothing else." },
                 "read_not_judged": { "type": "array", "items": { "type": "string" }, "description": "What was read in the area that no rule judges." },
-                "detail": { "type": "string", "description": "How far the sub-item's follow-up reads got (spec/report.md, \"Coverage\"): the departed-people line of F1." }
+                "detail": { "type": "string", "description": "A line the text prints on the area row (spec/report.md, \"Coverage\"): how far the sub-item's follow-up reads got (the departed-people line of F1), or, on a collector's group marked not applicable, what it read whole and found none of." }
               },
               "allOf": [{ "$ref": "#/$defs/reasons_when_not_assessed" }]
             }
@@ -562,7 +562,7 @@
       "type": "object", "required": ["kind", "key", "label"], "additionalProperties": false,
       "properties": {
         "kind": { "enum": ["account", "org_unit", "group", "deploy_key", "token", "principal", "oauth_app", "service", "repository", "workflow", "branch", "webhook", "invitation", "secret_location",
-            "dependency_alert", "dns_name", "url", "declaration", "origin", "dns_record", "mail_domain", "dkim_selector", "spf_mechanism", "mail_forward", "package", "cloud_level", "cloud_member", "service_account"] },
+            "dependency_alert", "dns_name", "url", "declaration", "origin", "dns_record", "mail_domain", "dkim_selector", "spf_mechanism", "mail_forward", "package", "cloud_level", "cloud_member", "service_account", "firewall", "sql_instance"] },
         "key": { "type": "string", "description": "What accepted_risks[].subject takes; a redact_extra marker when the name is redacted." },
         "label": { "type": "string", "description": "Built only from fields rules read." },
         "provider_id": { "type": "string" },

@@ -6,20 +6,25 @@ import (
 
 	"github.com/b87/scheck/internal/check"
 	"github.com/b87/scheck/internal/finding"
+	sharedports "github.com/b87/scheck/internal/ports"
 )
 
 // SensitiveServicesVersion identifies the table of remote-administration
 // services below: a change to it changes what R6 reads as one
-// (docs/spec/engagement.md, R6).
-const SensitiveServicesVersion = "2026-10-24.2"
+// (docs/spec/engagement.md, R6). The ports, protocols, names and the
+// no-sign-in flag are the shared table's (internal/ports), whose version
+// it carries.
+const SensitiveServicesVersion = "2026-10-24.2+" + sharedports.Version
 
 // sensitive is one class of service whose exposure beyond the host is a
 // problem whatever the operator declared: it gives control of the host or
 // its data, or a login in clear text. A listener is matched by process, as
 // the kernel names it (comm, cut at 15 characters), and by port when the
 // class lists them. unauthenticated marks a class that has no sign-in by
-// default, which ranks one step higher.
+// default, which ranks one step higher. class, ports, proto and
+// unauthenticated come from the shared table's row named by key.
 type sensitive struct {
+	key             string
 	class           string
 	processes       []string
 	ports           []int
@@ -35,34 +40,47 @@ type sensitive struct {
 	fix     string
 }
 
-var sensitiveServices = []sensitive{
-	{class: "Docker Engine API without TLS", processes: []string{"dockerd"}, activators: []string{"systemd"}, ports: []int{2375}, proto: "tcp", unauthenticated: true,
+// sensitiveRows are R6's own columns, keyed into the shared table, in its
+// order (first match wins).
+var sensitiveRows = []sensitive{
+	{key: "docker", processes: []string{"dockerd"}, activators: []string{"systemd"},
 		fix: "Never expose 2375; reach the engine through an ssh:// Docker context."},
-	{class: "Docker Engine API (TLS; whether client certificates are required was not read)", processes: []string{"dockerd"}, activators: []string{"systemd"}, ports: []int{2376}, proto: "tcp",
+	{key: "docker_tls", processes: []string{"dockerd"}, activators: []string{"systemd"},
 		fix: "Require client certificates, or reach the engine through an ssh:// Docker context."},
-	{class: "etcd client port (no sign-in by default; holds cluster secrets)", processes: []string{"etcd"}, ports: []int{2379}, proto: "tcp", unauthenticated: true,
+	{key: "etcd", processes: []string{"etcd"},
 		fix: "Bind etcd to the private interface and require client certificates."},
-	{class: "kubelet", processes: []string{"kubelet", "k3s-server", "kubelite"}, ports: []int{10250}, proto: "tcp",
+	{key: "kubelet", processes: []string{"kubelet", "k3s-server", "kubelite"},
 		fix: "Restrict the kubelet port to the control plane."},
-	{class: "kubelet read-only port (no sign-in at all)", processes: []string{"kubelet", "k3s-server", "kubelite"}, ports: []int{10255}, proto: "tcp", unauthenticated: true,
+	{key: "kubelet_readonly", processes: []string{"kubelet", "k3s-server", "kubelite"},
 		fix: "Disable the read-only port (readOnlyPort: 0) or restrict it to the control plane."},
-	{class: "Telnet (a login in clear text)", processes: []string{"in.telnetd", "telnetd"}, proto: "tcp", activators: []string{"systemd", "inetd", "xinetd"}, ports: []int{23}, anyPort: true,
+	{key: "telnet", processes: []string{"in.telnetd", "telnetd"}, activators: []string{"systemd", "inetd", "xinetd"}, anyPort: true,
 		fix: "Replace Telnet with SSH."},
-	{class: "FTP (a login in clear text)", processes: []string{"vsftpd", "proftpd", "pure-ftpd"}, proto: "tcp", activators: []string{"systemd", "inetd", "xinetd"}, ports: []int{21}, anyPort: true,
+	{key: "ftp", processes: []string{"vsftpd", "proftpd", "pure-ftpd"}, activators: []string{"systemd", "inetd", "xinetd"}, anyPort: true,
 		fix: "Replace FTP with SFTP."},
-	{class: "SMB file sharing", processes: []string{"smbd"}, ports: []int{445, 139}, proto: "tcp",
+	{key: "smb", processes: []string{"smbd"},
 		fix: "Allow SMB only from the addresses that need it."},
-	{class: "Remote Desktop (RDP)", processes: []string{"xrdp", "gnome-remote-de"}, ports: []int{3389}, proto: "tcp",
+	{key: "rdp", processes: []string{"xrdp", "gnome-remote-de"},
 		fix: "Reach the desktop through a VPN or an SSH tunnel."},
-	{class: "VNC remote desktop", processes: []string{"Xvnc", "Xtigervnc", "x11vnc", "wayvnc", "vncserver-x11-c"}, ports: []int{5900, 5901, 5902, 5903, 5904, 5905, 5906, 5907, 5908, 5909}, proto: "tcp",
+	{key: "vnc", processes: []string{"Xvnc", "Xtigervnc", "x11vnc", "wayvnc", "vncserver-x11-c"},
 		fix: "Reach the desktop through a VPN or an SSH tunnel."},
-	{class: "Jupyter (often started with an empty token)", processes: []string{"jupyter-lab", "jupyter-noteboo", "jupyter-server"}, proto: "tcp",
+	{key: "jupyter", processes: []string{"jupyter-lab", "jupyter-noteboo", "jupyter-server"},
 		fix: "Set a token or password and bind it to localhost."},
-	{class: "SNMP", processes: []string{"snmpd"}, ports: []int{161}, proto: "udp",
+	{key: "snmp", processes: []string{"snmpd"},
 		fix: "Change the community from public, or use SNMPv3."},
-	{class: "RabbitMQ management", processes: []string{"beam.smp"}, ports: []int{15672}, proto: "tcp",
+	{key: "rabbitmq_management", processes: []string{"beam.smp"},
 		fix: "Bind the management port to localhost or the private network."},
 }
+
+// sensitiveServices is R6's table: its rows with the shared columns filled.
+var sensitiveServices = func() []sensitive {
+	out := make([]sensitive, len(sensitiveRows))
+	for i, r := range sensitiveRows {
+		s := sharedports.Lookup(r.key)
+		r.class, r.ports, r.proto, r.unauthenticated = s.Name, s.Ports, s.Proto, s.Unauthenticated
+		out[i] = r
+	}
+	return out
+}()
 
 // sensitiveOf is the table row a listener belongs to, if any.
 func sensitiveOf(l listener) (sensitive, bool) {

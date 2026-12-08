@@ -503,6 +503,7 @@ func TestGCPErrorsAreClassifiedByReason(t *testing.T) {
 		repeatsLater bool
 	}{
 		{"api off in the project read", `{"error":{"code":403,"status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"SERVICE_DISABLED","metadata":{"consumer":"projects/111","service":"cloudresourcemanager.googleapis.com"}}]}}`, 403, "unavailable:api_disabled", "unavailable:api_disabled", false},
+		{"compute off in the project read, legacy and ErrorInfo together", `{"error":{"code":403,"message":"Compute Engine API has not been used","errors":[{"message":"x","domain":"usageLimits","reason":"accessNotConfigured","extendedHelp":"https://console.developers.google.com"}],"status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"SERVICE_DISABLED","domain":"googleapis.com","metadata":{"consumer":"projects/111","service":"compute.googleapis.com"}}]}}`, 403, "unavailable:api_disabled", "unavailable:api_disabled", false},
 		{"api off in the quota project", `{"error":{"code":403,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"SERVICE_DISABLED","metadata":{"consumer":"projects/764086051850","service":"cloudresourcemanager.googleapis.com"}}]}}`, 403, "unavailable:quota_project", "unavailable:quota_project", true},
 		{"user project denied", `{"error":{"code":403,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"USER_PROJECT_DENIED"}]}}`, 403, "unavailable:quota_project", "unavailable:quota_project", true},
 		{"permission", `{"error":{"code":403,"message":"` + gcpCanary + `","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"IAM_PERMISSION_DENIED","metadata":{"permission":"resourcemanager.projects.get"}}]}}`, 403, "sent", "insufficient_permission:resourcemanager.projects.get", false},
@@ -587,7 +588,7 @@ func TestGCPExpiredTokenNeedsANewBind(t *testing.T) {
 }
 
 func TestGCPProviderIsPinned(t *testing.T) {
-	if p := providers["gcp"]; !slices.Equal(p.hosts, []string{"cloudresourcemanager.googleapis.com", "iam.googleapis.com"}) || p.rate != providers["google"].rate || p.concurrency != providers["google"].concurrency {
+	if p := providers["gcp"]; !slices.Equal(p.hosts, []string{"cloudresourcemanager.googleapis.com", "iam.googleapis.com", "compute.googleapis.com", "sqladmin.googleapis.com"}) || p.rate != providers["google"].rate || p.concurrency != providers["google"].concurrency {
 		t.Fatalf("%+v", p)
 	}
 	reg, err := NewRegistry(append(gcpTestOps(), gcpIAMTestOps()...)...)
@@ -614,7 +615,7 @@ func TestGCPOpInvariants(t *testing.T) {
 	}{
 		{"a POST", func(ops []Op) []Op { ops[0].Method = POST; return ops }, "POST is allowed only"},
 		{"another host", func(ops []Op) []Op {
-			ops[4].URL = "https://compute.googleapis.com/compute/v1/projects/{project}/global/firewalls"
+			ops[4].URL = "https://storage.googleapis.com/storage/v1/b?project={project}"
 			return ops
 		}, "not a literal host"},
 		{"gcp without the binding", func(ops []Op) []Op { ops[4].Auth = NoAuth; return ops }, "GCP reads require"},
@@ -673,5 +674,138 @@ func TestGCPBindNotShownNamesThePermission(t *testing.T) {
 	res := g.Send(context.Background(), Request{Op: "gcp.root_organization", Asset: gcpOrgAsset, Stage: "recon", Exists: true})
 	if res.Reason != "insufficient_permission:resourcemanager.organizations.get" {
 		t.Fatalf("%+v", res)
+	}
+}
+
+// gcpNetworkTestOps are step 3's reads as the collector declares them: a
+// project's firewall rules, its aggregated instances and the Cloud SQL
+// instances, each a GET list.
+func gcpNetworkTestOps() []Op {
+	list := func(id, u, scoped, warnings string, keep []string) Op {
+		op := Op{ID: id, Provider: "gcp", Method: GET, URL: u, Subject: "cloud:gcp:{project}", Level: Observe, Auth: GCPADC,
+			Params: []Param{{Name: "project", Type: GCPProject}, {Name: "page_token", Type: Cursor, Optional: true}},
+			Accept: []string{"application/json"}, Keep: keep, MaxBytes: 1 << 20}
+		op.List = &List{Items: "items", Kind: KindOther, Scoped: scoped, Warnings: warnings, Next: &Pages{Param: "page_token", Field: "nextPageToken"}, MaxPages: 10}
+		return op
+	}
+	return []Op{
+		list("gcp.firewalls", gcpFirewallsURL, "", "", []string{"name", "sourceRanges", "allowed.IPProtocol", "allowed.ports"}),
+		list("gcp.instances", gcpInstancesURL, "instances", "unreachables", []string{"name", "status"}),
+		list("gcp.sql_instances", gcpSQLInstancesURL, "", "warnings", []string{"name", "settings.ipConfiguration.authorizedNetworks.value"}),
+	}
+}
+
+// Step 3's lists through the gate: only declared GETs to the two declared
+// hosts, for projects the walk returned; an aggregated list is flattened
+// across its scopes, and a scope or provider warning leaves the population
+// incomplete; dropped fields never pass; the API off in the project read is
+// that read's, not the session's.
+func TestGCPNetworkListsAreProjectedAndMarked(t *testing.T) {
+	w, f := newGCPWorld(t, gcpOrgAsset)
+	w.ops = append(w.ops, gcpNetworkTestOps()...)
+	w.scope.excluded = map[string]string{"cloud:gcp:example-secret": "exclude[0]"}
+	for i, host := range []string{"compute.googleapis.com", "sqladmin.googleapis.com"} {
+		cert := w.leaf([]string{host}, time.Now().Add(time.Hour), false)
+		w.serve(host, fmt.Sprintf("142.250.0.%d", 20+i), 443, &cert, f.api.reply)
+	}
+	wsAuthorized(t, w)
+	var unreachable, warned, disabled bool
+	f.reply = func(r *http.Request) (int, string) {
+		switch {
+		case r.URL.Path == "/compute/v1/projects/example-prod/global/firewalls":
+			return 200, `{"items":[{"name":"ssh","description":"` + gcpCanary + `","sourceRanges":["0.0.0.0/0"],"allowed":[{"IPProtocol":"tcp","ports":["22"]}]}]}`
+		case r.URL.Path == "/compute/v1/projects/example-prod/aggregated/instances" && r.URL.Query().Get("pageToken") == "":
+			body := `{"items":{"zones/b":{"instances":[{"name":"b1","status":"RUNNING","metadata":{"items":[{"key":"k","value":"` + gcpCanary + `"}]}}]},` +
+				`"zones/a":{"instances":[{"name":"a1","status":"TERMINATED"}]},"zones/c":{"warning":{"code":"NO_RESULTS_ON_PAGE"}}`
+			if unreachable {
+				body += `,"zones/d":{"warning":{"code":"UNREACHABLE"}}`
+			}
+			return 200, body + `},"nextPageToken":"n2"}`
+		case r.URL.Path == "/compute/v1/projects/example-prod/aggregated/instances":
+			return 200, `{"items":{"zones/e":{"instances":[{"name":"e1","status":"RUNNING"}]}}}`
+		case r.URL.Path == "/v1/projects/example-prod/instances":
+			if disabled {
+				return 403, `{"error":{"code":403,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"SERVICE_DISABLED","metadata":{"consumer":"projects/111","service":"sqladmin.googleapis.com"}}]}}`
+			}
+			if warned {
+				return 200, `{"items":[],"warnings":[{"code":"REGION_UNREACHABLE","message":"x"}]}`
+			}
+			return 200, `{"items":[{"name":"main","rootPassword":"` + gcpCanary + `","settings":{"ipConfiguration":{"authorizedNetworks":[{"value":"0.0.0.0/0","name":"` + gcpCanary + `"}]}}}]}`
+		}
+		return gcpOrgReply(r)
+	}
+	g := w.gate()
+	if res := gcpSend(g, "gcp.root_organization", gcpOrgAsset, nil); !res.OK() {
+		t.Fatalf("bind: %+v", res)
+	}
+	// Not yet walked: no project list is sent.
+	before := len(f.apiPaths())
+	if res := gcpSend(g, "gcp.firewalls", gcpOrgAsset, map[string]string{"project": "example-prod"}); res.OK() || len(f.apiPaths()) != before {
+		t.Fatalf("%+v", res)
+	}
+	gcpWalk(t, g, "gcp.projects", "organizations/123456789012")
+	gcpWalk(t, g, "gcp.folders", "organizations/123456789012")
+	gcpWalk(t, g, "gcp.projects", "folders/77")
+	gcpWalk(t, g, "gcp.folders", "folders/77")
+	// A project the walk did not return, and an excluded one: never sent.
+	before = len(f.apiPaths())
+	for _, p := range []string{"example-secret", "elsewhere"} {
+		if res := gcpSend(g, "gcp.sql_instances", gcpOrgAsset, map[string]string{"project": p}); res.OK() || res.Sent {
+			t.Fatalf("%s: %+v", p, res)
+		}
+	}
+	if len(f.apiPaths()) != before {
+		t.Fatal(f.apiPaths()[before:])
+	}
+	fw := gcpSend(g, "gcp.firewalls", gcpOrgAsset, map[string]string{"project": "example-prod"})
+	if !fw.OK() || string(fw.Response.Body) != `[{"allowed":[{"IPProtocol":"tcp","ports":["22"]}],"name":"ssh","sourceRanges":["0.0.0.0/0"]}]` || len(fw.Response.Population.Incomplete) != 0 {
+		t.Fatalf("%+v %s", fw, fw.Response.Body)
+	}
+	read := func() []Result {
+		var out []Result
+		res := gcpSend(g, "gcp.instances", gcpOrgAsset, map[string]string{"project": "example-prod"})
+		for {
+			out = append(out, res)
+			if !res.OK() || res.Response.Population == nil || !res.Response.Population.More {
+				return out
+			}
+			res = g.Send(context.Background(), Request{Op: "gcp.instances", Asset: gcpOrgAsset, Params: map[string]string{"project": "example-prod"}, NextOf: res.RequestID, Stage: "recon"})
+		}
+	}
+	pages := read()
+	if len(pages) != 2 || string(pages[0].Response.Body) != `[{"name":"a1","status":"TERMINATED"},{"name":"b1","status":"RUNNING"}]` || string(pages[1].Response.Body) != `[{"name":"e1","status":"RUNNING"}]` ||
+		len(pages[0].Response.Population.Incomplete) != 0 {
+		t.Fatalf("%+v", pages)
+	}
+	unreachable = true
+	if pages := read(); !slices.Contains(pages[0].Response.Population.Incomplete, "scope_warning") {
+		t.Fatalf("%+v", pages[0].Response.Population)
+	}
+	sql := gcpSend(g, "gcp.sql_instances", gcpOrgAsset, map[string]string{"project": "example-prod"})
+	if !sql.OK() || string(sql.Response.Body) != `[{"name":"main","settings":{"ipConfiguration":{"authorizedNetworks":[{"value":"0.0.0.0/0"}]}}}]` {
+		t.Fatalf("%+v %s", sql, sql.Response.Body)
+	}
+	warned = true
+	if sql := gcpSend(g, "gcp.sql_instances", gcpOrgAsset, map[string]string{"project": "example-prod"}); !slices.Contains(sql.Response.Population.Incomplete, "provider_warning") {
+		t.Fatalf("%+v", sql.Response.Population)
+	}
+	disabled = true
+	if sql := gcpSend(g, "gcp.sql_instances", gcpOrgAsset, map[string]string{"project": "example-prod"}); sql.Reason != "unavailable:api_disabled" {
+		t.Fatalf("%+v", sql)
+	}
+	// The API off in one project stops nothing else.
+	if fw := gcpSend(g, "gcp.firewalls", gcpOrgAsset, map[string]string{"project": "example-prod"}); !fw.OK() {
+		t.Fatalf("%+v", fw)
+	}
+	for _, p := range f.apiPaths() {
+		if strings.Contains(p, "example-secret") || strings.Contains(p, "elsewhere") {
+			t.Fatalf("sent %s", p)
+		}
+	}
+	if strings.Contains(w.audit.String(), gcpCanary) || strings.Contains(gcpSeen(sql)+gcpSeen(fw)+gcpSeen(pages[0]), gcpCanary) {
+		t.Fatal("a dropped field passed")
+	}
+	if posts := f.postsSent(); len(posts) != 0 {
+		t.Fatalf("posted %v", posts)
 	}
 }

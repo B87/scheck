@@ -45,6 +45,18 @@ const (
 	gcpAccountsURL = "https://iam.googleapis.com/v1/projects/{project}/serviceAccounts?pageSize=100&pageToken={page_token}"
 	gcpKeysURL     = "https://iam.googleapis.com/v1/projects/{project}/serviceAccounts/{service_account}/keys?keyTypes=USER_MANAGED"
 
+	// The network and database reads of step 3, each a project's list:
+	// its firewall rules, its instances and forwarding rules across zones
+	// and regions (aggregated, partial success asked for, so a zone that
+	// does not answer marks the list incomplete rather than failing it),
+	// and its Cloud SQL instances (docs/spec/gcp-collector.md, "Reads and
+	// projections"). An instance page is 100 items, not Compute's 500, so a
+	// page of full instance objects stays under the 1 MiB read cap.
+	gcpFirewallsURL       = "https://compute.googleapis.com/compute/v1/projects/{project}/global/firewalls?maxResults=500&pageToken={page_token}"
+	gcpInstancesURL       = "https://compute.googleapis.com/compute/v1/projects/{project}/aggregated/instances?maxResults=100&returnPartialSuccess=true&pageToken={page_token}"
+	gcpForwardingRulesURL = "https://compute.googleapis.com/compute/v1/projects/{project}/aggregated/forwardingRules?maxResults=500&returnPartialSuccess=true&pageToken={page_token}"
+	gcpSQLInstancesURL    = "https://sqladmin.googleapis.com/v1/projects/{project}/instances?pageToken={page_token}"
+
 	gcpWalkProjects = "projects"
 	gcpWalkFolders  = "folders"
 )
@@ -271,6 +283,8 @@ func (c *compiled) checkGCPOp() error {
 		case key == "pageToken" && values[0] == "{page_token}":
 		case key == "pageSize" && values[0] == "100" && c.URL == gcpAccountsURL:
 		case key == "keyTypes" && values[0] == "USER_MANAGED" && c.URL == gcpKeysURL:
+		case key == "maxResults" && (values[0] == "500" && (c.URL == gcpFirewallsURL || c.URL == gcpForwardingRulesURL) || values[0] == "100" && c.URL == gcpInstancesURL):
+		case key == "returnPartialSuccess" && values[0] == "true" && (c.URL == gcpInstancesURL || c.URL == gcpForwardingRulesURL):
 		default:
 			return errors.New("unsupported GCP query selector")
 		}
@@ -296,8 +310,9 @@ func (c *compiled) checkGCPOp() error {
 	}
 	_, parent := c.types["parent"]
 	_, cursor := c.types["page_token"]
+	projectList := slices.Contains([]string{gcpFirewallsURL, gcpInstancesURL, gcpForwardingRulesURL, gcpSQLInstancesURL}, c.URL)
 	if c.List == nil {
-		if parent || cursor || c.URL == gcpAccountsURL || c.URL == gcpKeysURL {
+		if parent || cursor || c.URL == gcpAccountsURL || c.URL == gcpKeysURL || projectList {
 			return errors.New("only a GCP list takes a parent or a cursor, and the service account and key reads are lists")
 		}
 		return nil
@@ -305,6 +320,24 @@ func (c *compiled) checkGCPOp() error {
 	l := c.List
 	if strings.Contains(l.Items, ".") || l.Items == "$" || l.Envelope != "" {
 		return errors.New("a GCP list reads a top-level item array")
+	}
+	// Only the aggregated Compute lists are scoped, each with its own
+	// array; they and the Cloud SQL list carry the provider's warnings,
+	// which mark the population incomplete (docs/spec/gcp-collector.md,
+	// "Pages").
+	scoped := map[string]string{gcpInstancesURL: "instances", gcpForwardingRulesURL: "forwardingRules"}[c.URL]
+	warnings := map[string]string{gcpInstancesURL: "unreachables", gcpForwardingRulesURL: "unreachables", gcpSQLInstancesURL: "warnings"}[c.URL]
+	if l.Scoped != scoped || l.Warnings != warnings {
+		return errors.New("only the aggregated Compute lists read scopes, and they and the Cloud SQL list read the provider's warnings, as declared")
+	}
+	if projectList {
+		if parent || l.Kind != KindOther || l.Items != "items" || !slices.Contains(c.Keep, "name") || c.Subject != gcpPrefix+"{project}" {
+			return errors.New("a project's Compute or Cloud SQL list reads items of a project, each kept with its name, and takes no parent")
+		}
+		if l.Next == nil || l.Next.Param != "page_token" || l.Next.Field != "nextPageToken" || l.MaxPages < 1 || l.MaxPages > 10 {
+			return errors.New("a GCP list pages by pageToken, at most 10 pages")
+		}
+		return nil
 	}
 	if l.UserRef != "" || l.SelfRef != "" || l.Tree != nil || l.Assignment != nil || l.Children != "" || l.Names != "" {
 		return errors.New("a GCP list declares no other structure")
@@ -785,6 +818,10 @@ func gcpPermission(op string) string {
 		"gcp.organization_iam":     "resourcemanager.organizations.getIamPolicy",
 		"gcp.service_accounts":     "iam.serviceAccounts.list",
 		"gcp.service_account_keys": "iam.serviceAccountKeys.list",
+		"gcp.firewalls":            "compute.firewalls.list",
+		"gcp.instances":            "compute.instances.list",
+		"gcp.forwarding_rules":     "compute.forwardingRules.list",
+		"gcp.sql_instances":        "cloudsql.instances.list",
 	}[op]; ok {
 		return p
 	}

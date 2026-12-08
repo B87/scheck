@@ -60,23 +60,24 @@ Cloud configuration      checked in part
   2 of 3 assets read.
   The access scheck was given cannot read this; it needs resourcemanager.folders.getIamPolicy,
   read-only where the provider offers it (Access granted to anyone on the project, folder or
-  organization; Administrator roles held by service accounts, including the default ones); the
-  organization's whole hierarchy, as read, does not hold this project.
-  Not judged in this version: storage buckets and disk snapshots anyone can read; databases with a
-  public address or authorized networks open to anyone; network firewall rules open to the whole
-  internet; organization-wide guardrails (organization policies).
+  organization; Administrator roles held by service accounts, including the default ones);
+  organization, folder and network firewall policies, which can allow or deny traffic before or
+  after a VPC rule, are not read in this version (Network firewall rules open to the whole
+  internet); the organization's whole hierarchy, as read, does not hold this project.
+  Google listed no Cloud SQL instance in 3 projects.
+  Not judged in this version: storage buckets and disk snapshots anyone can read; organization-wide
+  guardrails (organization policies).
 Data stores and backups  not checked
   2 of 3 assets read.
   The organization's whole hierarchy, as read, does not hold this project.
+  Google listed no Cloud SQL instance in 3 projects.
   Not judged in this version: who can sign in to each database (pg_hba.conf, database users and
   their passwords); databases on hosts that filter with firewalld or their own nftables rules
   (scheck does not read those rules yet); databases published by Docker or Podman, whose port rules
   bypass the host firewall; data stores not in scheck's database list (MinIO, Cassandra, Kafka,
   RabbitMQ and others), and Elasticsearch or OpenSearch on ports other than 9200 and 9300 or not
   shown as java; Google Drive sharing defaults, and files shared with anyone who has the link;
-  whether backups exist, where they are kept, and who can delete them. Also not judged on the assets
-  read: org: no GCP rule for this area is built in this version; prod: no GCP rule for this area is
-  built in this version.
+  whether backups exist, where they are kept, and who can delete them.
 Logging and incident readiness not checked
   2 of 3 assets read.
   The organization's whole hierarchy, as read, does not hold this project.
@@ -137,9 +138,9 @@ To accept a risk instead of fixing it, see IF YOU DECIDE NOT TO FIX A FINDING af
    Severity      medium
    Why here      This is the standard rating: it is about how the records are set up, which nothing
                  you declared changes.
-   Not checked   Whether a VM runs as this account with the cloud-platform scope was not read (the
-                 instance list is not read in this version), so the raise for a running workload was
-                 not applied.
+   Not checked   Not every instance list of the root was read whole, so whether a VM runs as this
+                 account with the cloud-platform scope was not settled, and the raise for a running
+                 workload was not applied.
    Fix           Remove Editor from this account. Give the workloads that use it their own service
                  account with only the roles they need. Google grants Editor to the default compute
                  account automatically in older projects; new organizations turn that off.
@@ -190,6 +191,10 @@ WHAT LEFT THIS MACHINE
       GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 5 requests.
     iam.googleapis.com: gcp:organizations/123456789012, using the credential in
       GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 3 requests.
+    compute.googleapis.com: gcp:organizations/123456789012, using the credential in
+      GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 3 requests.
+    sqladmin.googleapis.com: gcp:organizations/123456789012, using the credential in
+      GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 1 request.
     oauth2.googleapis.com: gcp:organizations/123456789012, using the credential in
       GOOGLE_APPLICATION_CREDENTIALS (the variable's name; its value appears nowhere); 1 request.
   Your own systems:
@@ -206,7 +211,8 @@ NOTES FOR THE READOUT
     Returned credential permissions are unknown; effective permissions were not tested.
   cloud:gcp:organizations/123456789012: Organization hierarchy read: projects 3; folders 1; excluded
     by your exclude entries 1. Check reads the IAM policies of the organization, its folders and
-    each project, and each project's service accounts and keys.
+    each project, and each project's service accounts and keys, firewall rules, instances,
+    forwarding rules and Cloud SQL instances.
   cloud:gcp:organizations/123456789012: These groups hold Owner or Editor; their members are not
     read in this version: cloud-admins@example.com (roles/owner on gcp:organizations/123456789012).
 

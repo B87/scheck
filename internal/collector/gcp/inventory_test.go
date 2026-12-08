@@ -22,17 +22,19 @@ func TestSurfaceIsTheDeclaredReads(t *testing.T) {
 		}
 		rm := strings.HasPrefix(op.URL, "https://cloudresourcemanager.googleapis.com/v3/")
 		iam := strings.HasPrefix(op.URL, "https://iam.googleapis.com/v1/projects/{project}/serviceAccounts")
+		compute := strings.HasPrefix(op.URL, "https://compute.googleapis.com/compute/v1/projects/{project}/")
+		sql := strings.HasPrefix(op.URL, "https://sqladmin.googleapis.com/v1/projects/{project}/instances?")
 		switch {
-		case op.Method == gate.GET && op.Post == "" && (rm || iam):
+		case op.Method == gate.GET && op.Post == "" && (rm || iam || compute || sql):
 		case op.Method == gate.POST && op.Post == gate.GetIAMPolicy && rm && strings.HasSuffix(op.URL, ":getIamPolicy"):
 		default:
 			t.Fatalf("%s is neither a GET nor the reviewed getIamPolicy POST", op.ID)
 		}
 	}
-	if strings.Join(ids, ",") != "gcp.root_project,gcp.root_organization,gcp.projects,gcp.folders,gcp.project_iam,gcp.folder_iam,gcp.organization_iam,gcp.service_accounts,gcp.service_account_keys" {
+	if strings.Join(ids, ",") != "gcp.root_project,gcp.root_organization,gcp.projects,gcp.folders,gcp.project_iam,gcp.folder_iam,gcp.organization_iam,gcp.service_accounts,gcp.service_account_keys,gcp.firewalls,gcp.instances,gcp.forwarding_rules,gcp.sql_instances" {
 		t.Fatal(ids)
 	}
-	if len(RuleIDs()) != 10 {
+	if len(RuleIDs()) != 15 {
 		t.Fatal(RuleIDs())
 	}
 }

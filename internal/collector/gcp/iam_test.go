@@ -25,9 +25,15 @@ type world struct {
 	policies map[string]string // level (project id, folders/n, organization) -> body
 	accounts map[string]string // project -> body
 	keys     map[string]string // email -> body
-	status   map[string]int    // op key -> status other than 200
-	redact   map[string]bool   // op key -> answer carries a redaction hit
-	sent     []string
+	// lists are the step 3 lists, by "op project", each a kept item array
+	// (the gate's projection); an absent one is an empty list.
+	lists  map[string]string
+	pops   map[string]*gate.Population // op key -> population other than whole
+	status map[string]int              // op key -> status other than 200
+	// reasons are the gate's reason for a status other than 200, by op key.
+	reasons map[string]string
+	redact  map[string]bool // op key -> answer carries a redaction hit
+	sent    []string
 }
 
 func (w *world) Send(_ context.Context, r gate.Request) gate.Result {
@@ -59,6 +65,16 @@ func (w *world) Send(_ context.Context, r gate.Request) gate.Result {
 		if body == "" {
 			body = "[]"
 		}
+	case OpFirewalls, OpInstances, OpForwardingRules, OpSQLInstances:
+		// A list with a "<key> page2" entry is served in two pages.
+		key += " " + project
+		body = w.lists[key]
+		if r.NextOf != "" {
+			body = w.lists[key+" page2"]
+		}
+		if body == "" {
+			body = "[]"
+		}
 	}
 	w.sent = append(w.sent, key)
 	status := 200
@@ -69,10 +85,20 @@ func (w *world) Send(_ context.Context, r gate.Request) gate.Result {
 		Response: &gate.Response{Status: status, Body: []byte(body), CollectedAt: readAt}}
 	if status != 200 {
 		res.Reason = "insufficient_permission:resourcemanager.projects.getIamPolicy"
+		if why, ok := w.reasons[key]; ok {
+			res.Decision, res.Reason = why, why
+		}
 		res.Response.Body = nil
 	}
-	if r.Op == OpServiceAccounts || r.Op == OpServiceAccountKeys {
+	switch r.Op {
+	case OpServiceAccounts, OpServiceAccountKeys, OpFirewalls, OpInstances, OpForwardingRules, OpSQLInstances:
 		res.Response.Population = &gate.Population{}
+		if p := w.pops[key]; p != nil {
+			res.Response.Population = p
+		}
+		if _, paged := w.lists[key+" page2"]; paged && r.NextOf == "" {
+			res.Response.Population = &gate.Population{More: true}
+		}
 	}
 	if w.redact[key] {
 		res.Response.Redactions = []policy.Hit{{Rule: "operator", Bytes: 8}}
@@ -186,9 +212,50 @@ func TestServiceAccountRoles(t *testing.T) {
 	one(t, js, IDSAOwner, sa+"ci@example-prod.iam.gserviceaccount.com", fired, "")
 	// A conditional grant listed first does not hide the unconditional one.
 	j := one(t, js, IDSAEditor, sa+"111-compute@developer.gserviceaccount.com", fired, "")
-	if !strings.Contains(j.Excerpt, "default compute service account") || len(j.NotChecked) != 1 || j.NotChecked[0] != notWorkload || len(j.Attributes) != 0 {
+	// Every instance list was read whole and none runs as it: no raise and
+	// nothing left unread.
+	if !strings.Contains(j.Excerpt, "default compute service account") || len(j.NotChecked) != 0 || len(j.Attributes) != 0 {
 		t.Fatalf("%+v", j)
 	}
+	// A running VM with the cloud-platform scope raises it; one with the
+	// default narrow scopes, or a stopped one, does not.
+	vm := func(name, status, scope string) string {
+		return `{"name":"` + name + `","zone":"https://www.googleapis.com/compute/v1/projects/example-prod/zones/europe-west1-b","status":"` + status + `",` +
+			`"networkInterfaces":[{"network":"https://www.googleapis.com/compute/v1/projects/example-prod/global/networks/default"}],` +
+			`"serviceAccounts":[{"email":"111-compute@developer.gserviceaccount.com","scopes":["` + scope + `"]}]}`
+	}
+	for _, tc := range []struct {
+		vms   string
+		raise bool
+	}{
+		{vm("web", "RUNNING", cloudPlatformScope), true},
+		{vm("web", "RUNNING", "https://www.googleapis.com/auth/devstorage.read_only"), false},
+		{vm("web", "TERMINATED", cloudPlatformScope), false},
+	} {
+		w.lists = map[string]string{OpInstances + " example-prod": "[" + tc.vms + "]"}
+		j := one(t, Judge(checked(t, projectRoot("none"), w, Context{}), "asset", Context{}), IDSAEditor, sa+"111-compute@developer.gserviceaccount.com", fired, "")
+		if j.Has("runs_workload") != tc.raise || tc.raise && !strings.Contains(j.Attributes[0].Ref.Excerpt, "web in example-prod (RUNNING) runs as") {
+			t.Fatalf("%s: %+v", tc.vms, j)
+		}
+	}
+	// An instance whose state or service accounts were not read may run as
+	// the account: not applied, and said so.
+	for _, vms := range []string{vm("web", "PENDING_STOP", cloudPlatformScope),
+		strings.Replace(vm("web", "RUNNING", cloudPlatformScope), `"email":"111-compute@developer.gserviceaccount.com"`, `"email":7`, 1)} {
+		w.lists = map[string]string{OpInstances + " example-prod": "[" + vms + "]"}
+		j := one(t, Judge(checked(t, projectRoot("none"), w, Context{}), "asset", Context{}), IDSAEditor, sa+"111-compute@developer.gserviceaccount.com", fired, "")
+		if j.Has("runs_workload") || len(j.NotChecked) != 1 || j.NotChecked[0] != notWorkload {
+			t.Fatalf("%s: %+v", vms, j)
+		}
+	}
+	// An instance list not read whole: not applied, and said so.
+	w.lists = nil
+	w.status = map[string]int{OpInstances + " example-prod": 403}
+	j = one(t, Judge(checked(t, projectRoot("none"), w, Context{}), "asset", Context{}), IDSAEditor, sa+"111-compute@developer.gserviceaccount.com", fired, "")
+	if j.Has("runs_workload") || len(j.NotChecked) != 1 || j.NotChecked[0] != notWorkload {
+		t.Fatalf("%+v", j)
+	}
+	w.status = nil
 	one(t, js, IDSAEditor, sa+"odd@example-prod.iam.gserviceaccount.com", abstained, reasonCondition)
 	for _, j := range js {
 		for _, never := range []string{"cloudservices", "gcp-sa-", "old@", "gone@"} {
@@ -390,8 +457,9 @@ func TestOrganizationLevelsAndBudget(t *testing.T) {
 	if got.PopulationIncomplete() || got.Outcome().Status != OutcomeComplete {
 		t.Fatal(got.Outcome())
 	}
-	// A budget that reaches only the first project.
-	e.Walk = make([]Read, RequestBudget-4)
+	// A budget that reaches only the first project: its policy, accounts
+	// and four network and database lists.
+	e.Walk = make([]Read, RequestBudget-8)
 	for i := range e.Walk {
 		e.Walk[i].Sent = true
 	}
@@ -432,8 +500,14 @@ func TestEveryGCPRuleHasOneCoverageGroup(t *testing.T) {
 				if slices.Contains(g.Rules, id) {
 					n++
 				}
-				if g.Gap == nil || g.Gap.Reason != reasonInherited {
-					if g.Name != "Long-lived service account keys and their age" {
+				switch g.Name {
+				case "Long-lived service account keys and their age", "Databases with a public address or authorized networks open to anyone", "Backups of cloud databases":
+				case "Network firewall rules open to the whole internet":
+					if g.Gap == nil || g.Gap.Reason != reasonHierarchical {
+						t.Fatalf("%s: no hierarchical firewall gap", g.Name)
+					}
+				default:
+					if g.Gap == nil || g.Gap.Reason != reasonInherited {
 						t.Fatalf("%s: no inherited-policy gap on a project root with a parent", g.Name)
 					}
 				}
@@ -448,7 +522,7 @@ func TestEveryGCPRuleHasOneCoverageGroup(t *testing.T) {
 	}
 	for _, p := range projectRoot("none").Coverage() {
 		for _, g := range p.Groups {
-			if g.Gap != nil {
+			if g.Gap != nil && g.Gap.Reason != reasonHierarchical {
 				t.Fatalf("%s: a gap on a project without a parent", g.Name)
 			}
 		}
@@ -637,5 +711,37 @@ func TestLevelsReadCountsAnsweredReads(t *testing.T) {
 	w = &world{status: map[string]int{OpProjectIAM + " example-prod": 403}}
 	if got := checked(t, projectRoot("none"), w, Context{}).levelsRead(); !strings.HasPrefix(got, "no project") {
 		t.Fatal(got)
+	}
+}
+
+// Each family's "Checked:" counts only the projects whose own list was
+// answered: Cloud SQL off everywhere never reads as Cloud SQL checked, and
+// an empty Cloud SQL population read whole says so.
+func TestCoverageCountsEachFamilysOwnReads(t *testing.T) {
+	groups := func(e Evidence) map[string]finding.CoverageGroup {
+		out := map[string]finding.CoverageGroup{}
+		for _, p := range e.Coverage() {
+			for _, g := range p.Groups {
+				out[g.Name] = g
+			}
+		}
+		return out
+	}
+	off := &world{status: map[string]int{OpSQLInstances + " a": 403, OpSQLInstances + " b": 403},
+		reasons: map[string]string{OpSQLInstances + " a": "unavailable:api_disabled", OpSQLInstances + " b": "unavailable:api_disabled"}}
+	g := groups(checked(t, orgRoot("a", "b"), off, Context{}))
+	fw, db, bk := g["Network firewall rules open to the whole internet"], g["Databases with a public address or authorized networks open to anyone"], g["Backups of cloud databases"]
+	if !strings.HasPrefix(fw.Limit, "Checked: the VPC firewall rules in 2 projects ") {
+		t.Fatal(fw.Limit)
+	}
+	for _, sg := range []finding.CoverageGroup{db, bk} {
+		if !strings.HasPrefix(sg.Limit, "Checked: nothing, since no Cloud SQL instance list was answered.") || sg.Absent != "" {
+			t.Fatalf("%s: %q %q", sg.Name, sg.Limit, sg.Absent)
+		}
+	}
+	g = groups(checked(t, projectRoot("none"), &world{}, Context{}))
+	if db := g["Databases with a public address or authorized networks open to anyone"]; db.Absent != "Google listed no Cloud SQL instance in the project example-prod." ||
+		!strings.Contains(db.Limit, "in the project example-prod") {
+		t.Fatalf("%+v", db)
 	}
 }

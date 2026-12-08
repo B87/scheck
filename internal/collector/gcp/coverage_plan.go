@@ -12,9 +12,9 @@ import (
 // marked by the engagement report (docs/spec/gcp-collector.md, "Reporting
 // and coverage").
 func (e Evidence) Coverage() []finding.CoveragePlan {
-	empty := finding.CoverageReason{Reason: reasonEvidence, Detail: "No IAM outcome was recorded for this root"}
+	empty := finding.CoverageReason{Reason: reasonEvidence, Detail: "No outcome was recorded for this root"}
 	if e.Check == nil {
-		empty.Detail = "Check did not read this root's IAM policies"
+		empty.Detail = "Check did not read this root's IAM policies, firewall rules or databases"
 	}
 	read := e.levelsRead()
 	var inherited *finding.CoverageReason
@@ -35,6 +35,36 @@ func (e Evidence) Coverage() []finding.CoveragePlan {
 	// A project read whole with no service account has nothing to judge;
 	// one whose list failed carries an abstention (keyJudgments).
 	keys.Always = e.Check == nil
+	// Each family's "Checked:" names only the projects whose own list was
+	// answered: Compute off in a project never counts it for Cloud SQL.
+	fwRead, fwWhere := e.projectsRead(func(p ProjectRead) bool { return p.Firewalls.Read() })
+	sqlRead, sqlWhere := e.projectsRead(func(p ProjectRead) bool { return p.SQL.Read() })
+	// A project read whole with no Cloud SQL instance has nothing to judge;
+	// one whose list failed carries an abstention (sqlJudgments). The group
+	// then says why it is not applicable.
+	var noSQL string
+	if sqlRead > 0 {
+		noSQL = "Google listed no Cloud SQL instance in " + sqlWhere + "."
+	}
+	sqlChecked := func(what, after string) string {
+		if sqlRead == 0 {
+			return "Checked: nothing, since no Cloud SQL instance list was answered"
+		}
+		return "Checked: " + what + " in " + sqlWhere + after
+	}
+	databases := group("Databases with a public address or authorized networks open to anyone", []string{IDSQLPublicAuthorizedNetworks, IDSQLSSLNotRequired},
+		sqlChecked("each Cloud SQL instance's public address, authorized networks and encryption setting", "")+". Not checked: who can sign in to each database", nil)
+	databases.Always, databases.Absent = e.Check == nil, noSQL
+	fwChecked := "Checked: nothing, since no firewall rule list was answered"
+	if fwRead > 0 {
+		fwChecked = "Checked: the VPC firewall rules in " + fwWhere + " for the administration and database ports in scheck's list, against the instances behind them, their external addresses and the external forwarding rules"
+	}
+	firewalls := group("Network firewall rules open to the whole internet", []string{IDFirewallAdminPortOpen, IDFirewallDBPortOpen},
+		fwChecked+". Not checked: whether anything listens on those ports, and load balancers beyond their forwarding rules",
+		&finding.CoverageReason{Reason: reasonHierarchical, Detail: "A deny or allow in an organization or folder firewall policy, or in a project's global or regional network firewall policy, can change what a VPC firewall rule lets through, and those policies are not read in this version"})
+	backups := group("Backups of cloud databases", []string{IDSQLBackupsDisabled},
+		sqlChecked("whether automated backups are on for each primary Cloud SQL instance", ", with point-in-time recovery and deletion protection in the excerpt")+". Not checked: backup buckets you declared (read in a later version), the data inside databases and buckets (scheck reads settings, never contents), and whether a backup restores", nil)
+	backups.Always, backups.Absent = e.Check == nil, noSQL
 	incomplete := finding.CoverageReason{Reason: "unavailable:gcp_inventory", Detail: "Not every project of the root was read"}
 	cloud := finding.CoveragePlan{
 		Area:  finding.AreaCloud,
@@ -45,14 +75,20 @@ func (e Evidence) Coverage() []finding.CoveragePlan {
 			group("Administrator roles held by service accounts, including the default ones", []string{IDSAOwner, IDSAEditor},
 				"Checked: Owner and Editor granted to service accounts on "+read+"; Google's own service agents are set aside. Not checked: who can act as a service account (Service Account User, Token Creator), and which VMs run as one", inherited),
 			keys,
+			databases,
+			firewalls,
 		},
 		Incomplete: incomplete,
 		Unread: []finding.CoverageUnread{
 			{Name: "Storage buckets", Detail: "Buckets are not read in this version", Unassessed: "storage buckets", Fixed: "cloud.public_storage"},
-			{Name: "Databases with a public address or authorized networks open to anyone", Detail: "Cloud SQL instances are not read in this version", Unassessed: "databases", Fixed: "cloud.databases"},
-			{Name: "Network firewall rules open to the whole internet", Detail: "Firewall rules and instances are not read in this version", Unassessed: "firewall rules", Fixed: "cloud.firewall"},
 		},
-		Builds: []string{"cloud.admin_people", "cloud.admin_service_accounts", "cloud.keys"},
+		Builds: []string{"cloud.admin_people", "cloud.admin_service_accounts", "cloud.keys", "cloud.databases", "cloud.firewall"},
+	}
+	data := finding.CoveragePlan{
+		Area:       finding.AreaData,
+		Label:      "GCP",
+		Groups:     []finding.CoverageGroup{backups},
+		Incomplete: incomplete,
 	}
 	identity := finding.CoveragePlan{
 		Area:  finding.AreaIdentity,
@@ -65,7 +101,29 @@ func (e Evidence) Coverage() []finding.CoveragePlan {
 		},
 		Incomplete: incomplete,
 	}
-	return []finding.CoveragePlan{cloud, identity}
+	return []finding.CoveragePlan{cloud, identity, data}
+}
+
+// projectsRead counts the projects whose list of one family was answered,
+// and words them to follow "in": "the project p" or "3 projects".
+func (e Evidence) projectsRead(answered func(ProjectRead) bool) (int, string) {
+	c := e.Check
+	if c == nil {
+		return 0, ""
+	}
+	n := 0
+	for _, p := range c.Projects {
+		if answered(p) {
+			n++
+		}
+	}
+	switch {
+	case n == 0:
+		return 0, ""
+	case e.Binding.Organization == "":
+		return n, "the project " + e.Binding.Project
+	}
+	return n, plural(n, "project")
 }
 
 // levelsRead words which levels' policies Check read: only those whose
@@ -155,11 +213,11 @@ func (e Evidence) Outcome() Outcome {
 	}
 	c := e.Check
 	if c == nil {
-		return Outcome{Status: OutcomeComplete, Detail: "GCP inventory read; Check reads the IAM policies, service accounts and keys."}
+		return Outcome{Status: OutcomeComplete, Detail: "GCP inventory read; Check reads the IAM policies, service accounts and keys, firewall rules, instances and Cloud SQL instances."}
 	}
 	switch c.Cut {
 	case "":
-		return Outcome{Status: OutcomeComplete, Detail: "GCP inventory, IAM policies, service accounts and keys read; notes and coverage show any unresolved evidence."}
+		return Outcome{Status: OutcomeComplete, Detail: "GCP inventory, IAM policies, service accounts and keys, firewall rules, instances and Cloud SQL instances read; notes and coverage show any unresolved evidence."}
 	case "unavailable:bootstrap_required":
 		return Outcome{Status: OutcomeIncomplete, Reason: "limit_reached", Detail: "The Google Cloud access token expired before every GCP read was made; resume to read the rest."}
 	case "limit_reached":

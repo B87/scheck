@@ -582,6 +582,27 @@ func (g *Gate) shape(r Request, a admitted, redacted []byte, h http.Header) shap
 	}
 	ous := g.scope.OrgUnits(r.Asset)
 	kept, pop, building := g.filter(r, a, items, n, ous)
+	if op.Auth == GCPADC && (op.List.Scoped != "" || op.List.Warnings != "") {
+		// The projection's marks: a scope or region the provider did not
+		// read, so the page is not the whole population.
+		if marks, has := fieldAt(doc, pageMarks); has {
+			arr, _ := marks.([]any)
+			if len(arr) == 0 {
+				return shaped{code: codeMalformed}
+			}
+			seen := map[string]bool{}
+			for _, m := range arr {
+				token, _ := m.(string)
+				if token != markScopeWarning {
+					token = markProviderWarning
+				}
+				if !seen[token] {
+					seen[token] = true
+					pop.Incomplete = append(pop.Incomplete, token)
+				}
+			}
+		}
+	}
 	out := shaped{body: marshal(kept), pop: pop}
 	g.pageAfter(&out, r, a, doc, h, building, len(ous) > 0)
 	if out.next != nil {
@@ -977,7 +998,29 @@ func projectRaw(raw []byte, op *compiled) ([]byte, string) {
 			page[next.Field] = cursor
 		}
 	}
+	var marks []any
+	if w := op.List.Warnings; w != "" {
+		if v, has := obj[w]; has {
+			arr, ok := v.([]any)
+			if !ok {
+				return nil, codeMalformed
+			}
+			if len(arr) > 0 {
+				marks = append(marks, markProviderWarning)
+			}
+		}
+	}
 	value, present := obj[op.List.Items]
+	if op.List.Scoped != "" && present {
+		flat, scopeMarks, code := flattenScopes(value, op.List.Scoped)
+		if code != "" {
+			return nil, code
+		}
+		value, marks = flat, append(marks, scopeMarks...)
+	}
+	if len(marks) > 0 {
+		page[pageMarks] = marks
+	}
 	if !present {
 		return marshal(page), ""
 	}
@@ -994,4 +1037,50 @@ func projectRaw(raw []byte, op *compiled) ([]byte, string) {
 	}
 	page[op.List.Items] = out
 	return marshal(page), ""
+}
+
+// What an aggregated or warned GCP page leaves out, carried from the
+// projection to the population under pageMarks: a key only the projection
+// writes, never one the provider's answer can set (docs/spec/gcp-collector.md,
+// "Pages").
+const (
+	pageMarks           = "scheck_incomplete"
+	markProviderWarning = "provider_warning"
+	markScopeWarning    = "scope_warning"
+)
+
+// flattenScopes reads an aggregated list's items, an object keyed by scope,
+// into one array, in scope order. A scope's warning other than
+// NO_RESULTS_ON_PAGE on an empty scope marks the page incomplete; a scope
+// that holds items and a warning keeps its items and marks it too. Nothing
+// of the scope but its array and its warning's code is read.
+func flattenScopes(v any, array string) ([]any, []any, string) {
+	scopes, ok := v.(map[string]any)
+	if !ok {
+		return nil, nil, codeMalformed
+	}
+	var items, marks []any
+	for _, key := range slices.Sorted(maps.Keys(scopes)) {
+		scope, ok := scopes[key].(map[string]any)
+		if !ok {
+			return nil, nil, codeMalformed
+		}
+		var held []any
+		if raw, has := scope[array]; has {
+			if held, ok = raw.([]any); !ok {
+				return nil, nil, codeMalformed
+			}
+		}
+		if w, has := scope["warning"]; has {
+			code, _ := fieldAt(w, "code")
+			if code != "NO_RESULTS_ON_PAGE" || len(held) > 0 {
+				marks = append(marks, markScopeWarning)
+			}
+		}
+		items = append(items, held...)
+	}
+	if items == nil {
+		items = []any{}
+	}
+	return items, marks, ""
 }

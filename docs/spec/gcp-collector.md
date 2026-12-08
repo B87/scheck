@@ -9,8 +9,10 @@ root bind, the organization's hierarchy walk, Recon wiring and the report's area
 is built: the `getIamPolicy` class, the policy, service account and key reads, the IAM rules
 (`iam.go`, `keys.go`, `policy.go`, `tables.go`), Plan's project order and Check's reads
 (`selection.go`), the coverage plans (`coverage_plan.go`) and their engagement wiring
-(`internal/engagement/collect_gcp.go`); "As built in step 2" says where the build settles
-what this file leaves open.
+(`internal/engagement/collect_gcp.go`). Step 3 is built: the Compute and Cloud SQL lists
+(`compute.go`), the two firewall rules (`firewall.go`), the three Cloud SQL rules (`sql.go`)
+and the shared port list `internal/ports`. "As built in step 2" and "As built in step 3" say
+where the build settles what this file leaves open.
 
 The maintainer decided its shape on 2026-12-08, from a `security-consultant` define pass
 of that day (rules, severities, coverage, wording, questions), a `modularity` design pass
@@ -65,8 +67,8 @@ to confirm):
   that declares that project, else to the root; identity and personal-account judgments belong
   to the root. `data.matters_most` naming an organization root also moves its declared
   projects' findings (`internal/engagement/adjust.go`).
-- *Not yet read.* `gcp.sa_editor`'s `attribute:runs_workload` is never applied (the instance
-  list is step 3; the finding's "Not checked" line says so). The scanning credential's own key
+- *Not yet read.* `gcp.sa_editor`'s `attribute:runs_workload` was never applied in step 2
+  (step 3 applies it from the instance lists). The scanning credential's own key
   is not marked: the bind summary does not carry `private_key_id` (a redaction hit there would
   drop the principal). `PrivilegedRolesVersion`'s `object_delete` list arrives with its rule
   (step 4). `people[].google` and `access.admins` for a cloud root are step 5: until then
@@ -126,6 +128,132 @@ to confirm):
 - *Not yet built.* The excerpt "a service account of the excluded project <id>" ("Roots and
   binding", "Exclusion"): a binding that names such an account is judged where it is bound,
   without the words (carried in [ROADMAP.md](../ROADMAP.md), G1).
+
+**As built in step 3** (2026-12-08; each is the implementing session's, for the maintainer
+to confirm):
+
+- *The shared port list (open decision 7, closed).* A standard-library leaf,
+  `internal/ports` (`Version` `ports:2026-12-08`), holds each service's key, name, protocol,
+  ports and whether it has no sign-in by default. R6's remote-administration rows and R1's
+  database ports read it (`SensitiveServicesVersion` and `DatabasesVersion` compose its
+  version; the host rules' wording and verdicts are unchanged); process names, activators
+  and fixes stay in `internal/engagement/rules`. The collector's `PortsVersion`
+  (`gcp-ports:2026-12-08:` + the list's version) adds SSH (tcp 22) and the breadth threshold.
+  The `unauthenticated_default` raise follows the shared flag, so it also applies to the
+  kubelet's read-only port 10255, not only to the Docker API without TLS and etcd. A row
+  with no port (Jupyter) never reaches a firewall excerpt.
+- *Reads.* `compute.googleapis.com` and `sqladmin.googleapis.com` join provider `"gcp"`. Per
+  project, after the keys: firewall rules, instances, forwarding rules, Cloud SQL instances;
+  each a `GET` list of at most 10 pages, admitted for projects the walk returned (or the
+  project root), with no new `POST` class. `gcp.instances` asks for `maxResults=100`, not
+  500, so a page of kept fields stays under the 1 MiB read cap; `gcp.sql_instances` sends no
+  `maxResults`. An aggregated list is flattened across its scopes in sorted order. A scope
+  warning other than `NO_RESULTS_ON_PAGE` on an empty scope (`scope_warning`), a non-empty
+  `unreachables`, or a Cloud SQL `warnings` array (`provider_warning`) marks the population
+  incomplete; `unreachables` and `warnings` are read for that and not kept.
+- *A failure is the family's.* A Compute or Cloud SQL read that fails (`SERVICE_DISABLED`
+  with the project's number is `unavailable:api_disabled`, the legacy `accessNotConfigured`
+  carrying the same `ErrorInfo` included) leaves that family's rules abstaining on
+  `gcp:<project>/firewalls` or `gcp:<project>/sql`; it does not change the root's population,
+  the selection or the IAM rules. Only a cut that ends every later read stops Check.
+- *Absent fields.* No row is added to the recognized-absence table. An absent array is
+  empty as the gate's list rule reads it (`sourceRanges`, `destinationRanges`, `targetTags`,
+  `tags.items`, `accessConfigs`, `ipv6AccessConfigs`, `serviceAccounts`, `allowed`, `denied`; no target is every instance, as
+  Google documents); `authorizedNetworks` stays unknown when absent. An absent firewall
+  `disabled`, `ipv4Enabled`, `sslMode` with no `requireSsl`, `backupConfiguration`, its
+  `enabled` or `instanceType` abstains. `requireSsl: true` with no `sslMode` abstains too
+  (only the documented `ENCRYPTED_ONLY` and `TRUSTED_CLIENT_CERTIFICATE_REQUIRED` disprove).
+- *Breadth.* A source of `/8` or shorter counts only when it is not wholly inside private or
+  reserved space (`0/8`, `10/8`, `127/8`, `100.64/10`, `169.254/16`, `172.16/12`,
+  `192.168/16`, `fc00::/7`, `fe80::/10`, `::1/128`): `10.0.0.0/8` is the company's own
+  network, not a wide range of the internet. The same test decides
+  `gcp.sql_public_authorized_networks`. *Spec problem:* "a prefix of `/8` or shorter" read
+  literally fires on `10.0.0.0/8`.
+- *Deny precedence.* A deny overrides only with a strictly lower priority number; a deny at
+  the same priority, or one scheck does not fully recognize, makes the rule abstain
+  (`unavailable:gcp_evidence`). *Spec problem:* the spec names only the lower-number case.
+- *Populations.* A firewall list not read whole: no rule of it fires or is disproved (a deny
+  may be unseen), and the project abstains. An instance list not read whole: a rule may fire
+  on an instance it saw, never disproves. Under an organization root the network join needs
+  every project's instance list: any project not read, excluded, cut by the budget, or with
+  an instance list not whole (an API off included) stops a dormant, no-external-address or
+  stopped-only disproval (`unavailable:gcp_inventory`, worded as a Shared VPC possibility).
+  A project root joins its own instances only. *Spec gap:* a project root that is a Shared
+  VPC host cannot see its service projects' instances; its dormant disproval rests on its
+  own list.
+- *Stopped instances.* An access config on a stopped or suspended instance counts as an
+  external address: the readout's "once it starts" line names it.
+- *IP versions* (review, 2026-12-08). An interface records an external IPv4 address
+  (`accessConfigs[]`: type `ONE_TO_ONE_NAT`, or an IPv4 `natIP`) and an external IPv6
+  address (`ipv6AccessConfigs[]`: type `DIRECT_IPV6`, or an `externalIpv6`) apart, and
+  `ipv6AccessConfigs[].type` is kept for it (the type names are the Compute API
+  reference's; the live test confirms them, and an unrecognized type is unknown). An IPv4 source range is matched only against
+  IPv4 exposure and an IPv6 one only against IPv6, in deny precedence too: a deny on
+  `0.0.0.0/0` blocks only the IPv4 path. An absent `ipv6AccessConfigs` is none, as an
+  absent `accessConfigs` is; a list or entry of another shape, or an entry with neither
+  type nor address, is unknown and abstains (`unavailable:gcp_evidence`). The excerpts say
+  "an external IPv4 address" or "an external IPv6 address" when the rule opens one version
+  only.
+- *Destination ranges* (review, 2026-12-08). `destinationRanges` is kept. A deny that
+  carries it never counts as blocking (which instance holds which address is not read);
+  a finding that fires names each such deny of higher precedence under "Not checked". An
+  allow that carries it abstains `unavailable:destination_ranges` for every running
+  instance with an external address it would otherwise reach; its dormant, stopped-only
+  and no-external-address disprovals do not depend on the destination and stand (the
+  stopped-only readout then says the rule "may" reach the instance "if it holds an address
+  in" the ranges).
+- *Shapes scheck does not read.* `allowed` or `sourceRanges` of another shape, or an
+  `allowed` entry that is not an object, makes the rule unknown, never "opens nothing".
+  An instance whose `status` is not in either class, or whose service accounts were not
+  read, leaves `gcp.sa_editor`'s workload view not whole, so the "Not checked" line says
+  the raise was not applied.
+- *Forwarding rules.* Read only for projects whose instances the rule reaches without an
+  external address; an external rule (scheme absent, `EXTERNAL` or `EXTERNAL_MANAGED`)
+  carrying a table port abstains `unavailable:external_load_balancer`, and a forwarding list
+  not read whole abstains with its reason.
+- *A rule with no source field* (none of `sourceRanges`, `sourceTags`,
+  `sourceServiceAccounts`) abstains only when, read from everywhere, it would open a table
+  port; otherwise it is not a candidate.
+- *Shared VPC host not read.* One abstention per host project, on
+  `gcp:<host>/firewalls`, "<n> instances use a network of <host>, whose firewall rules were
+  not read" (`unavailable:shared_vpc_host`).
+- *Citations.* A firewall judgment cites its project's firewall list read, the instance list
+  reads of its own project and of each project with an instance on its network, and the
+  forwarding list reads a disproval rests on; never every project's.
+- *`runs_workload`.* `gcp.sa_editor` gets `attribute:runs_workload` when a running instance
+  (as for the firewall rules) runs as the account with the `cloud-platform` scope, citing
+  that instance list; when no such instance was seen and not every instance list of the
+  root was read whole, the "Not checked" line says the raise was not applied.
+- *Cloud SQL.* A read replica is disproved for backups ("its primary's backups are what
+  count"); an `instanceType` other than `CLOUD_SQL_INSTANCE` and `READ_REPLICA_INSTANCE`
+  abstains. `attribute:public_ip_direct` needs `ipv4Enabled: true` and a recognized
+  authorized network. `gcp.sql_backups_disabled`'s excerpt names point-in-time recovery and
+  deletion protection when they are off or not returned, and shows each
+  `data.backups[].where` as written ("You declared backups at …, not verified"); the
+  `data.backups[].resource` locator is step 4's. A project read whole with no Cloud SQL
+  instance leaves the database groups not applicable, and each such group says why on its
+  row: "Google listed no Cloud SQL instance in <the project p | n projects>." (the
+  sub-item's `detail`, from the group's `Absent` line).
+- *Coverage.* The Cloud configuration plan gains "Databases with a public address or
+  authorized networks open to anyone" and "Network firewall rules open to the whole
+  internet" (with the standing `hierarchical_firewall` gap, which names organization,
+  folder and network firewall policies). Each family's "Checked:" names only the projects
+  whose own list was answered (firewall rules for the firewall group, Cloud SQL for the
+  database and backup groups), and says "Checked: nothing" when none was. `Builds` takes
+  `cloud.databases` and `cloud.firewall` off the fixed list; "Storage buckets" stays unread.
+  A Data stores and backups plan holds "Backups of cloud databases" (named so until step 4
+  adds the declared buckets); `data.backups` stays on that row's fixed list. The report's
+  network-collector predicate (`internal/engagement/report/areas.go`, `judged`) now includes
+  the Data stores and backups area, which only a cloud asset's plan feeds.
+- *Reason codes.* `unavailable:instance_status`, `unavailable:shared_vpc_host`,
+  `unavailable:external_load_balancer`, `unavailable:hierarchical_firewall` and
+  `unavailable:destination_ranges`, in the
+  report's reason table; `unavailable:api_disabled`'s phrase now covers the project read.
+- *Seeded values.* A canary in a dropped field (a firewall's `description`, an instance's
+  `metadata`, a Cloud SQL `rootPassword`, labels, an authorized network's `name`) never
+  reaches redaction and is asserted absent with no marker; a seed in a kept field
+  (`sourceTags`, `authorizedNetworks[].value`) is redacted, its marker present, and the
+  rules over it never disprove.
 
 G1 has no blind development measurement: the lab's GCP part is not sealed before G1's
 first commit, and a seal made after G1's code exists is not blind for G1 (decided
@@ -413,7 +541,8 @@ read. Every op is a compiled request with typed parameters and a cursor; hosts a
 `cloudresourcemanager.googleapis.com`, `compute.googleapis.com`,
 `sqladmin.googleapis.com`, `storage.googleapis.com`, `iam.googleapis.com`,
 `logging.googleapis.com` and `orgpolicy.googleapis.com` (step 1 pinned
-`cloudresourcemanager.googleapis.com`, step 2 adds `iam.googleapis.com`; each later step adds
+`cloudresourcemanager.googleapis.com`, step 2 adds `iam.googleapis.com`, step 3
+`compute.googleapis.com` and `sqladmin.googleapis.com`; each later step adds
 its hosts to provider `"gcp"` with the ops that read them), under their own provider
 `"gcp"` with its own throttle and ceiling, so a Workspace rate-limit stop does not stop
 GCP. The token exchange stays on `oauth2.googleapis.com` under provider `"google"`.
@@ -426,8 +555,8 @@ GCP. The token exchange stays on `oauth2.googleapis.com` under provider `"google
 | `gcp.folders` | `GET cloudresourcemanager.googleapis.com/v3/folders?parent={organizations/N or folders/N}` | as above | `name`, `parent`, `state` | `resourcemanager.folders.list` | [5] [7] |
 | `gcp.project_iam`, `gcp.folder_iam`, `gcp.organization_iam` | `POST cloudresourcemanager.googleapis.com/v3/{resource}:getIamPolicy`, body `{"options":{"requestedPolicyVersion":3}}` | none | `bindings[].role`, `bindings[].members`, `bindings[].condition.expression`, `auditConfigs[].service`, `auditConfigs[].auditLogConfigs[].logType`, `auditConfigs[].auditLogConfigs[].exemptedMembers` | `resourcemanager.{projects,folders,organizations}.getIamPolicy` | [3] [4] [7] |
 | `gcp.credential_test` | `POST cloudresourcemanager.googleapis.com/v3/{projects/{project} or organizations/{organization}}:testIamPermissions`, body `{"permissions":[…]}` | none | `permissions[]` | none required | [6] [29] |
-| `gcp.firewalls` | `GET compute.googleapis.com/compute/v1/projects/{project}/global/firewalls` | `maxResults` 500, `pageToken` | `name`, `network`, `direction`, `priority`, `disabled`, `sourceRanges`, `sourceTags`, `sourceServiceAccounts`, `targetTags`, `targetServiceAccounts`, `allowed[]` and `denied[]` with `IPProtocol` and `ports` | `compute.firewalls.list` | [9] |
-| `gcp.instances` | `GET compute.googleapis.com/compute/v1/projects/{project}/aggregated/instances?returnPartialSuccess=true` | `maxResults` 500, `pageToken` | per scope: `name`, `zone`, `status`, `tags.items`, `networkInterfaces[].network`, `networkInterfaces[].accessConfigs[].natIP`, `…type`, `networkInterfaces[].ipv6AccessConfigs[].externalIpv6`, `serviceAccounts[].email`, `serviceAccounts[].scopes`; the scope's `warning.code`; `unreachables` | `compute.instances.list` (*unconfirmed* for this call) | [9] |
+| `gcp.firewalls` | `GET compute.googleapis.com/compute/v1/projects/{project}/global/firewalls` | `maxResults` 500, `pageToken` | `name`, `network`, `direction`, `priority`, `disabled`, `sourceRanges`, `sourceTags`, `sourceServiceAccounts`, `targetTags`, `targetServiceAccounts`, `destinationRanges`, `allowed[]` and `denied[]` with `IPProtocol` and `ports` | `compute.firewalls.list` | [9] |
+| `gcp.instances` | `GET compute.googleapis.com/compute/v1/projects/{project}/aggregated/instances?returnPartialSuccess=true` | `maxResults` 500, `pageToken` | per scope: `name`, `zone`, `status`, `tags.items`, `networkInterfaces[].network`, `networkInterfaces[].accessConfigs[].natIP`, `…type`, `networkInterfaces[].ipv6AccessConfigs[].externalIpv6`, `…type`, `serviceAccounts[].email`, `serviceAccounts[].scopes`; the scope's `warning.code`; `unreachables` | `compute.instances.list` (*unconfirmed* for this call) | [9] |
 | `gcp.forwarding_rules` | `GET compute.googleapis.com/compute/v1/projects/{project}/aggregated/forwardingRules?returnPartialSuccess=true` | as above | per scope: `name`, `loadBalancingScheme`, `IPProtocol`, `portRange`, `ports`, `allPorts`, the scope's `warning.code`; `unreachables` | `compute.forwardingRules.list` (*unconfirmed* for this call) | [9] |
 | `gcp.sql_instances` | `GET sqladmin.googleapis.com/v1/projects/{project}/instances` | `maxResults` up to 1000, `pageToken` | `name`, `instanceType`, `settings.ipConfiguration.ipv4Enabled`, `….authorizedNetworks[].value`, `….sslMode`, `….requireSsl`, `….privateNetwork`, `settings.backupConfiguration.enabled`, `….pointInTimeRecoveryEnabled`, `settings.deletionProtectionEnabled` | `cloudsql.instances.list` | [10] |
 | `gcp.buckets` | `GET storage.googleapis.com/storage/v1/b?project={project}&projection=full` | `maxResults` 200 with `full`, `pageToken` | `name`, `iamConfiguration.uniformBucketLevelAccess.enabled`, `iamConfiguration.publicAccessPrevention`, `versioning.enabled`, `retentionPolicy.retentionPeriod`, `retentionPolicy.isLocked`, `softDeletePolicy.retentionDurationSeconds`, `acl[].entity`, `defaultObjectAcl[].entity` | `storage.buckets.list`; `projection=full` *unconfirmed* | [11] [13] |
@@ -546,7 +675,7 @@ as R7's `Gap` does ([report.md](report.md), "The Hosts row"):
 | `unavailable:group_members` | a `group:` member holds a role a rule asks about; G1 does not expand groups (G4 does, through Cloud Identity) |
 | `unavailable:iam_condition` | a conditional binding the rule cannot interpret. A pure expiry condition, `request.time < timestamp("<RFC 3339>")`, is interpreted: judged against the collection time of the policy read ("Time" in [engagement.md](engagement.md#severity-in-context)) |
 | `unavailable:object_acls` | a bucket without uniform bucket-level access: single objects may be public through object ACLs, which are not read |
-| `unavailable:hierarchical_firewall` | every root: a deny in an organization or folder firewall policy can block what a VPC rule allows, and no read of those policies is declared in G1 |
+| `unavailable:hierarchical_firewall` | every root: a deny or allow in an organization or folder firewall policy, or in a project's global or regional network firewall policy, can change what a VPC rule lets through, and no read of those policies is declared in G1 |
 
 **Service agents are not the company's accounts.** `ServiceAgentsVersion` is a versioned
 table of member patterns that never fire a rule about the company's accounts:
@@ -584,12 +713,11 @@ runtime table does ([host-collector.md](host-collector.md)):
 | `CredentialPermissionsVersion` | the permissions of "The credential check" |
 | a bucket-role table | what a storage role allows, for the readout (name and rows fixed in step 4) |
 
-**Open decision:** where the port tables live. `PortsVersion` is the collector's own
-(the modularity design's choice), and it reads the same ports as R1 (databases) and R6
-(remote administration, `internal/engagement/rules`), to which SSH is added. No collector
-may import `internal/engagement`. Options: a leaf data package both import; a copy with a
-test that asserts equality; or a collector table that R1 and R6 do not share, each versioned
-alone. Left to step 3, which the implementer settles with `modularity`.
+**The port tables** (decided in step 3, open decision 7): `PortsVersion` is the collector's
+own, and it reads the same ports as R1 (databases) and R6 (remote administration,
+`internal/engagement/rules`) from one standard-library leaf, `internal/ports`, which both
+import (no collector may import `internal/engagement`); SSH and the breadth threshold are
+the collector's ("As built in step 3").
 
 ## Rules
 
@@ -846,9 +974,9 @@ and **`gcp.firewall_db_port_open`: "A firewall rule lets the whole internet reac
 | Exposure | no: declaring SSH internet-facing does not make Identity-Aware Proxy the wrong fix; accept by subject |
 | Subject | `gcp:<project>/firewalls/<rule>` |
 | Reads | `gcp.firewalls`, `gcp.instances`, `gcp.forwarding_rules` |
-| Fires | all hold. (1) The rule is `INGRESS`, not disabled and has `allowed[]`. (2) A source range is `0.0.0.0/0` or `::/0`, or has a prefix of `/8` or shorter (the excerpt names the range). (3) A port in the table is covered: protocol `all`, tcp with no port list, or a range that contains it. (4) At least one instance in the rule's network matches its target (no target means every instance; otherwise by `targetTags` or `targetServiceAccounts`) **and has an external address**. An instance matches only when its `status` is `PROVISIONING`, `STAGING`, `RUNNING` or `REPAIRING`; `STOPPING`, `STOPPED`, `TERMINATED`, `SUSPENDING` and `SUSPENDED` do not match, and an absent or unrecognized `status` makes the rule abstain (`unavailable:instance_status`). (5) No `denied[]` rule with a lower priority number, matching sources and ports, covers the same targets; a deny whose source is only tags or service accounts does not block the internet and does not override. An ingress rule with none of `sourceRanges`, `sourceTags` and `sourceServiceAccounts` abstains until the live test pins what the API returns for it |
-| Disproved | over complete firewall and instance lists: no rule meets (1) to (3); or every matched instance lacks an external address and the project has no `EXTERNAL` or `EXTERNAL_MANAGED` forwarding rule that can carry the rule's port (`IPProtocol`, `portRange`, `ports`, `allPorts`); or no instance matches (a dormant rule, listed in the readout); or a deny overrides as in (5). When the only instances the rule would reach with an external address are stopped or suspended, it is disproved and the readout says "`<rule>` would let the internet reach <port> on <instance> (stopped) once it starts; remove or narrow it before then." The excerpt says which condition |
-| Abstains | matched instances have no external address but an external forwarding rule that can carry the port exists (`unavailable:external_load_balancer`; G2 maps load balancers); instances use a Shared VPC host's network whose rules were not read (`unavailable:shared_vpc_host`, below); a deny's targets cannot be resolved; any list is incomplete. Every root carries the `hierarchical_firewall` gap |
+| Fires | all hold. (1) The rule is `INGRESS`, not disabled and has `allowed[]`. (2) A source range is `0.0.0.0/0` or `::/0`, or has a prefix of `/8` or shorter (the excerpt names the range). (3) A port in the table is covered: protocol `all`, tcp with no port list, or a range that contains it. (4) At least one instance in the rule's network matches its target (no target means every instance; otherwise by `targetTags` or `targetServiceAccounts`) **and has an external address of the source range's IP version**: an IPv4 range reaches only an external IPv4 address (an `accessConfigs[]` entry of type `ONE_TO_ONE_NAT`, or with an IPv4 `natIP`), an IPv6 range only an external IPv6 address (an `ipv6AccessConfigs[]` entry of type `DIRECT_IPV6`, or with an `externalIpv6`). An absent list is none; a list or entry of another shape, or an entry with neither type nor address, is unknown and the rule abstains (`unavailable:gcp_evidence`), never "no external address". An instance matches only when its `status` is `PROVISIONING`, `STAGING`, `RUNNING` or `REPAIRING`; `STOPPING`, `STOPPED`, `TERMINATED`, `SUSPENDING` and `SUSPENDED` do not match, and an absent or unrecognized `status` makes the rule abstain (`unavailable:instance_status`). (5) No `denied[]` rule with a lower priority number, matching sources of the same IP version and ports, covers the same targets: a deny on `0.0.0.0/0` blocks only the IPv4 path. A deny whose source is only tags or service accounts does not block the internet and does not override; nor does a deny that carries `destinationRanges`, since which instance holds which address is not read in G1 (a finding that fires names such a deny of higher precedence under "Not checked"). An allow that carries `destinationRanges` abstains (`unavailable:destination_ranges`) for each running instance it would otherwise reach; its dormant, stopped-only and no-external-address disprovals stand. An ingress rule with none of `sourceRanges`, `sourceTags` and `sourceServiceAccounts` abstains until the live test pins what the API returns for it |
+| Disproved | over complete firewall and instance lists: no rule meets (1) to (3); or every matched instance lacks an external address of the versions the rule opens to and the project has no `EXTERNAL` or `EXTERNAL_MANAGED` forwarding rule that can carry the rule's port (`IPProtocol`, `portRange`, `ports`, `allPorts`); or no instance matches (a dormant rule, listed in the readout); or a deny overrides as in (5). When the only instances the rule would reach with an external address are stopped or suspended, it is disproved and the readout says "`<rule>` would let the internet reach <port> on <instance> (stopped) once it starts; remove or narrow it before then." The excerpt says which condition |
+| Abstains | matched instances have no external address but an external forwarding rule that can carry the port exists (`unavailable:external_load_balancer`; G2 maps load balancers); the allow carries `destinationRanges` (`unavailable:destination_ranges`); whether a matched instance has an external address of a version the rule opens was not recognized; instances use a Shared VPC host's network whose rules were not read (`unavailable:shared_vpc_host`, below); a deny's targets cannot be resolved; any list is incomplete. Every root carries the `hierarchical_firewall` gap |
 | Decoys | `35.235.240.0/20` (Identity-Aware Proxy) and Google's health-check ranges `130.211.0.0/22` and `35.191.0.0/16` are not the internet. Ports 80 and 443 are in neither table. `default-allow-internal` (`10.128.0.0/9`) does not fire |
 | Trap | `default-allow-ssh` and `default-allow-rdp` exist in every project with the default network. They are a finding only when an instance with an external address sits behind them, which is condition (4) |
 | Remediation (administration) | "Allow SSH and RDP only from Identity-Aware Proxy (35.235.240.0/20) and connect with `gcloud compute ssh --tunnel-through-iap`, or only from your office or VPN addresses. Delete `default-allow-ssh` and `default-allow-rdp` if you do not use them." |
@@ -862,6 +990,11 @@ joined with the instances of every read project attached to its networks, and th
 is the host project's rule; this join stays inside the collector, over projects it read.
 Where the host project is not read, those instances carry `unavailable:shared_vpc_host`:
 "<n> instances use a network of <host project>, whose firewall rules were not read."
+
+**Firewall policies.** G1 reads VPC firewall rules only. Hierarchical firewall policies
+(organization and folder) and a project's global and regional network firewall policies,
+which Google evaluates before or after the VPC rules, are not read in G1: every root
+carries the standing `hierarchical_firewall` gap, worded to name all three.
 
 ### Cloud SQL
 
@@ -1049,7 +1182,7 @@ when the declared bucket's project also holds a Cloud SQL instance).
 |---|---|---|
 | Population | one project | the projects of the hierarchy walk |
 | Inherited bindings and audit configuration | `inherited_policy_not_read` when there is a parent | read through the organization's and the folders' `getIamPolicy` |
-| Hierarchical firewall policies | gap | gap (not read in G1) |
+| Hierarchical and network firewall policies (organization, folder, and a project's global or regional network firewall policies) | gap | gap (not read in G1) |
 | Effective public access prevention | per project, with the optional role | the same |
 | Cap | none | none below 100 projects, tiers above ("Roots and binding") |
 
@@ -1134,11 +1267,11 @@ it is measured when the GCP part is sealed, after G1 and not as a gate before v1
 Decided on 2026-12-08 and written into the sections above: the credential file and quota
 project, the credential check, reason codes, limits, resume, the two public-binding ids,
 the role table, running-only firewall matches, subjects and impact sentences, the
-`data.matters_most` moves, the kept fields and the intake rules. What is still open:
+`data.matters_most` moves, the kept fields and the intake rules; in step 3, where the
+shared port tables live (decision 7). What is still open:
 
 | # | Decision | Options | Who |
 |---|---|---|---|
-| 7 | Where the shared port tables live | a leaf data package; a copy with an equality test; separate tables | the implementer with `modularity`, at step 3 |
 | 16 | Whether G2 adopts Cloud Asset Inventory for addresses, load balancers and Cloud Run | G2's own decision | maintainer, at G2 |
 | 20 | The key that holds Q3's "do not know" answer, and the ids of new fixed not-judged items and of the new reason codes | [engagement.md](engagement.md), "Intake"; `fixed.go`; the report's reason table | maintainer, at step 5 and step 1 |
 | 22 | The organization root's bind read: whether `resourcemanager.organizations.get` is the read and whether Browser holds it | to verify in the live test | maintainer |

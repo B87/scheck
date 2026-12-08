@@ -34,10 +34,36 @@ func iamReply(policy string) func(*http.Request) (int, string) {
 				`"keyOrigin":"GOOGLE_PROVIDED","validAfterTime":"2024-03-02T10:00:00Z","validBeforeTime":"9999-12-31T23:59:59Z","disabled":false,"privateKeyData":"` + gcpKeySeed + `"}]}`
 		case "/v1/projects/example-prod/serviceAccounts/111-compute@developer.gserviceaccount.com/keys":
 			return 200, `{}`
+		case "/compute/v1/projects/example-prod/global/firewalls":
+			return 200, firewallsBody
+		case "/compute/v1/projects/example-prod/aggregated/instances":
+			return 200, instancesBody
+		case "/compute/v1/projects/example-prod/aggregated/forwardingRules":
+			return 200, `{"items":{"regions/europe-west1":{"warning":{"code":"NO_RESULTS_ON_PAGE","message":"none"}}}}`
+		case "/v1/projects/example-prod/instances":
+			return 200, sqlBody
 		}
 		return 404, `{}`
 	}
 }
+
+// Real-shaped step 3 lists: SSH open to the internet on a running VM that
+// runs as the default compute account, and a Cloud SQL instance open to
+// everyone with backups off. The free-text fields scheck drops carry the
+// canary.
+const (
+	firewallsBody = `{"kind":"compute#firewallList","items":[{"name":"default-allow-ssh","description":"` + gcpDropCanary + `",` +
+		`"network":"https://www.googleapis.com/compute/v1/projects/example-prod/global/networks/default","direction":"INGRESS","priority":65534,"disabled":false,` +
+		`"sourceRanges":["0.0.0.0/0"],"allowed":[{"IPProtocol":"tcp","ports":["22"]}],"selfLink":"x","logConfig":{"enable":false}}]}`
+	instancesBody = `{"items":{"zones/europe-west1-b":{"instances":[{"name":"web","zone":"https://www.googleapis.com/compute/v1/projects/example-prod/zones/europe-west1-b","status":"RUNNING",` +
+		`"metadata":{"items":[{"key":"startup-script","value":"` + gcpDropCanary + `"}]},` +
+		`"networkInterfaces":[{"network":"https://www.googleapis.com/compute/v1/projects/example-prod/global/networks/default","networkIP":"10.0.0.2","accessConfigs":[{"type":"ONE_TO_ONE_NAT","natIP":"203.0.113.7"}]}],` +
+		`"serviceAccounts":[{"email":"111-compute@developer.gserviceaccount.com","scopes":["https://www.googleapis.com/auth/cloud-platform"]}]}]},` +
+		`"zones/us-east1-b":{"warning":{"code":"NO_RESULTS_ON_PAGE","message":"none"}}}}`
+	sqlBody = `{"items":[{"name":"main","instanceType":"CLOUD_SQL_INSTANCE","rootPassword":"` + gcpDropCanary + `","settings":{"userLabels":{"x":"` + gcpDropCanary + `"},` +
+		`"ipConfiguration":{"ipv4Enabled":true,"authorizedNetworks":[{"value":"0.0.0.0/0","name":"` + gcpDropCanary + `"}],"sslMode":"ALLOW_UNENCRYPTED_AND_ENCRYPTED"},` +
+		`"backupConfiguration":{"enabled":false,"pointInTimeRecoveryEnabled":false},"deletionProtectionEnabled":false}}]}`
+)
 
 const iamPolicy = `{"version":3,"etag":"BwX","bindings":[` +
 	`{"role":"roles/owner","members":["user:Bob.Dev@gmail.com","user:alice@example.com"]},` +
@@ -77,10 +103,14 @@ func TestCheckJudgesAProjectRootsIAM(t *testing.T) {
 	}
 	slices.Sort(ids)
 	want := []string{
+		"gcp.firewall_admin_port_open gcp:example-prod/firewalls/default-allow-ssh",
 		"gcp.project_without_organization gcp:example-prod",
 		"gcp.public_binding gcp:example-prod",
 		"gcp.sa_editor gcp:example-prod/members/serviceAccount:111-compute@developer.gserviceaccount.com",
 		"gcp.sa_key_user_managed gcp:example-prod/serviceAccounts/deploy@example-prod.iam.gserviceaccount.com",
+		"gcp.sql_backups_disabled gcp:example-prod/sql/main",
+		"gcp.sql_public_authorized_networks gcp:example-prod/sql/main",
+		"gcp.sql_ssl_not_required gcp:example-prod/sql/main",
 		"identity.unattributed_admin bob.dev@gmail.com",
 	}
 	if strings.Join(ids, "\n") != strings.Join(want, "\n") {
@@ -91,6 +121,17 @@ func TestCheckJudgesAProjectRootsIAM(t *testing.T) {
 		t.Fatalf("%+v", f)
 	}
 	if f := got["gcp.sa_key_user_managed gcp:example-prod/serviceAccounts/deploy@example-prod.iam.gserviceaccount.com"]; f.Severity != "medium" || !strings.Contains(excerpts(f), "key abc123, created 2024-03-02") {
+		t.Fatalf("%+v", f)
+	}
+	// The running VM raises the default compute account's Editor, and the
+	// database's public address its unencrypted connections.
+	if f := got["gcp.sa_editor gcp:example-prod/members/serviceAccount:111-compute@developer.gserviceaccount.com"]; f.Severity != "high" {
+		t.Fatalf("%+v", f)
+	}
+	if f := got["gcp.sql_ssl_not_required gcp:example-prod/sql/main"]; f.Severity != "medium" {
+		t.Fatalf("%+v", f)
+	}
+	if f := got["gcp.firewall_admin_port_open gcp:example-prod/firewalls/default-allow-ssh"]; !strings.Contains(excerpts(f), "tcp:22 (SSH) on web in example-prod") {
 		t.Fatalf("%+v", f)
 	}
 	if out.ExitCode() != 1 {
@@ -111,7 +152,12 @@ func TestCheckJudgesAProjectRootsIAM(t *testing.T) {
 	if row.Mark != "partial" || slices.ContainsFunc(row.NotJudged, func(i ereport.FixedItem) bool { return i.ID == "cloud.keys" }) {
 		t.Fatalf("%+v", row)
 	}
-	if row := gcpRow(t, out, "data"); !strings.Contains(row.Reasons[0].Detail, "no GCP rule for this area is built") {
+	if row := gcpRow(t, out, "data"); row.Mark != "partial" || slices.ContainsFunc(row.Reasons, func(r ereport.ReasonDetail) bool {
+		return strings.Contains(r.Detail, "no GCP rule for this area is built")
+	}) {
+		t.Fatalf("%+v", row)
+	}
+	if row := gcpRow(t, out, "logging"); !strings.Contains(row.Reasons[0].Detail, "no GCP rule for this area is built") {
 		t.Fatalf("%+v", row)
 	}
 	// Plan ordered the one project; Check kept what it read.
@@ -164,6 +210,80 @@ data:
   matters_most:
     - {what: orders, asset: "gcp:organizations/123456789012"}
 `
+
+// A value in a firewall rule's kept field that redaction removes: the
+// rule's sources are no longer read whole, so it is not disproved, and the
+// value reaches neither the run directory nor the report while its marker
+// does.
+func TestAGCPFirewallRedactionStopsDisproval(t *testing.T) {
+	base := iamReply(`{}`)
+	f := &fakeGoogle{reply: func(r *http.Request) (int, string) {
+		switch r.URL.Path {
+		case "/compute/v1/projects/example-prod/global/firewalls":
+			return 200, `{"items":[{"name":"allow-office","network":"https://www.googleapis.com/compute/v1/projects/example-prod/global/networks/default",` +
+				`"direction":"INGRESS","priority":1000,"disabled":false,"sourceRanges":["203.0.113.0/24"],"sourceTags":["` + gcpKeptSeed + `"],"allowed":[{"IPProtocol":"tcp","ports":["22"]}]}]}`
+		case "/v1/projects/example-prod/instances":
+			return 200, `{"items":[{"name":"main","instanceType":"CLOUD_SQL_INSTANCE","settings":{"ipConfiguration":{"ipv4Enabled":true,"authorizedNetworks":[{"value":"` + gcpKeptSeed + `"}],"sslMode":"ENCRYPTED_ONLY"},"backupConfiguration":{"enabled":true}}}]}`
+		}
+		return base(r)
+	}}
+	out, dir := gcpRun(t, gcpProjectFile+"redact_extra:\n  - \"SEEDKEPT[0-9]+\"\n", f)
+	if out.Report.Redaction.Operator.Matches < 2 {
+		t.Fatalf("%d redactions counted", out.Report.Redaction.Operator.Matches)
+	}
+	seen := 0
+	for _, a := range out.Report.Assessments {
+		if a.ID == "gcp.firewall_admin_port_open" || a.ID == "gcp.sql_public_authorized_networks" {
+			seen++
+			if a.Status == "disproved" {
+				t.Fatalf("%s disproved over a redacted list: %+v", a.ID, a)
+			}
+		}
+	}
+	if seen < 2 {
+		t.Fatalf("%d assessments", seen)
+	}
+	check, _ := os.ReadFile(dir.File("check.json"))
+	if !strings.Contains(string(check), "[REDACTED:") {
+		t.Fatal("no redaction marker in check.json")
+	}
+	gcpAbsent(t, out, dir, gcpKeptSeed)
+}
+
+// Through the real gate: a deny restricted to one destination address is
+// kept and never counted as blocking, so SSH open on a running VM with an
+// external address fires; an allow restricted to destinations abstains
+// (docs/spec/gcp-collector.md, "Network").
+func TestAGCPDenyToOneDestinationDoesNotBlock(t *testing.T) {
+	const net = `"network":"https://www.googleapis.com/compute/v1/projects/example-prod/global/networks/default","direction":"INGRESS","disabled":false,`
+	base := iamReply(`{}`)
+	f := &fakeGoogle{reply: func(r *http.Request) (int, string) {
+		if r.URL.Path == "/compute/v1/projects/example-prod/global/firewalls" {
+			return 200, `{"items":[{"name":"allow-ssh",` + net + `"priority":1000,"sourceRanges":["0.0.0.0/0"],"allowed":[{"IPProtocol":"tcp","ports":["22"]}]},` +
+				`{"name":"deny-ssh",` + net + `"priority":100,"sourceRanges":["0.0.0.0/0"],"destinationRanges":["10.0.0.99/32"],"denied":[{"IPProtocol":"tcp","ports":["22"]}]},` +
+				`{"name":"allow-db",` + net + `"priority":1000,"sourceRanges":["0.0.0.0/0"],"destinationRanges":["10.0.0.2/32"],"allowed":[{"IPProtocol":"tcp","ports":["5432"]}]}]}`
+		}
+		return base(r)
+	}}
+	out, _ := gcpRun(t, gcpProjectFile, f)
+	got := findingsOf(out)
+	j, ok := got["gcp.firewall_admin_port_open gcp:example-prod/firewalls/allow-ssh"]
+	if !ok || !strings.Contains(strings.Join(j.NotChecked, " "), "deny-ssh applies only to some destination addresses") {
+		t.Fatalf("%+v", got)
+	}
+	abstained := false
+	for _, a := range out.Report.Assessments {
+		if a.ID == "gcp.firewall_db_port_open" {
+			if a.Status == "disproved" {
+				t.Fatalf("an allow to some destinations was disproved: %+v", a)
+			}
+			abstained = abstained || a.Reason == "unavailable:destination_ranges"
+		}
+	}
+	if !abstained {
+		t.Fatalf("no destination-ranges abstention: %+v", out.Report.Assessments)
+	}
+}
 
 // Under an organization root, a project declared as an asset owns its
 // findings and an undeclared one's belong to the root; data.matters_most
