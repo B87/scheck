@@ -906,6 +906,13 @@ func (t *text) reasonText(rd ReasonDetail) string {
 			"forbidden_unrecognized":        "Google refused the read for a reason scheck does not recognize; nothing is concluded from it",
 			"not_in_organization":           "the organization's whole hierarchy, as read, does not hold this project",
 			"tenant_binding":                "the provider's answer did not name the declared root, so nothing was bound or read",
+			"gcp_evidence":                  "the Google Cloud evidence it needs was missing or not recognized",
+			"gcp_inventory":                 "not every project of the root was read, so a check could show a problem but not rule one out",
+			"iam_condition":                 "the role is granted with a condition scheck does not interpret",
+			"group_members":                 "the role is held by a group, and the group's members are not read in this version",
+			"inherited_policy_not_read":     "roles granted on the folder or organization above the project were not read; someone may hold Owner there",
+			"admins_not_declared":           "who is expected to administer a cloud root cannot be declared in this version, so an expected administrator cannot be told from an unexpected one",
+			"people_not_declared":           "no people entry names this account, or gives the details this check needs",
 			"listeners":                     "the listening sockets could not be read",
 			"packages":                      "neither the dpkg nor the rpm package database could be read",
 			"packages_partial":              "the package read was cut short or held a half-installed package, so it cannot show a package absent or fixed",
@@ -975,7 +982,8 @@ func planReason(reason string) bool {
 	case "insufficient_permission":
 		return strings.Contains(arg, ".")
 	case "unavailable":
-		return slices.Contains([]string{"workspace_evidence", "needs_service_account", "credential_exchange", "mailbox_credential", "mailbox_unavailable", "mailbox_inactive", "mailbox_authorization_missing", "mailbox_authorization_expired", "forwarding_subdomain", "oauth_unclassified", "api_disabled"}, arg)
+		return slices.Contains([]string{"workspace_evidence", "needs_service_account", "credential_exchange", "mailbox_credential", "mailbox_unavailable", "mailbox_inactive", "mailbox_authorization_missing", "mailbox_authorization_expired", "forwarding_subdomain", "oauth_unclassified", "api_disabled",
+			"gcp_evidence", "gcp_inventory", "iam_condition", "group_members", "inherited_policy_not_read", "admins_not_declared", "people_not_declared"}, arg)
 	}
 	return false
 }

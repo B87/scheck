@@ -2463,8 +2463,9 @@ the feature a company pays for a second time: comparing two runs. Still rules on
 
 ### G1 — GCP collector
 
-**Status: design.** The specification (step 0) is
-[spec/gcp-collector.md](spec/gcp-collector.md); no GCP op, binding, collector or rule exists.
+**Status: in progress.** The specification (step 0) is
+[spec/gcp-collector.md](spec/gcp-collector.md). Steps 1 and 2 are built: the binding, the
+hierarchy walk, the `getIamPolicy` class and the IAM rules; steps 3 to 5 are not.
 
 **Delivers:** a declared list of read API calls over the services' own current `GET`
 lists, plus two reviewed read-only `POST` classes. Rules for: IAM bindings to
@@ -2509,7 +2510,16 @@ passes of that day where these differ):
    bind, the organization's hierarchy walk and project list, Recon wiring, the report's
    area predicate; no rules.
 2. **IAM rules:** public bindings, service account roles, the identity ids on the cloud
-   asset, personal accounts, no organization, keys.
+   asset, personal accounts, no organization, keys. Built; its own decisions are in the
+   spec's "As built in step 2". Carried: `gcp.sa_editor`'s `runs_workload` raise (step 3,
+   the instance list); the scanning credential's own key (the bind summary does not carry
+   `private_key_id`); the `object_delete` list (step 4); `access.admins` for a cloud root and
+   `people[].google` (step 5); confirming in the live test that a service account's and a
+   key's absent `disabled` means false (decided 2026-12-08 from Google's proto3 JSON mapping
+   and already in the recognized-absence table); the service-agent table checked against
+   Google's published list; the excerpt "a service account of the excluded project <id>"
+   for a binding that names an excluded project's service account (`spec/gcp-collector.md`,
+   "Roots and binding", "Exclusion"), not yet produced.
 3. **Firewall and Cloud SQL rules.**
 4. **Storage, backups and logging rules.**
 5. **The credential warning, the declarations and the interview** (Q1 to Q4, whose wording

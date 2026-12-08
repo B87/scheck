@@ -187,6 +187,9 @@ type PlanDoc struct {
 	// Workspace is each Workspace tenant's account order, which Check reads
 	// OAuth grants in.
 	Workspace []workspace.UserSelection `json:"workspace"`
+	// GCP is each cloud root's project order, which Check reads the IAM
+	// policies, service accounts and keys in.
+	GCP []gcp.ProjectSelection `json:"gcp,omitempty"`
 	// NotJudged is the closed list of sentences naming a rule that will not
 	// decide, or a raise or order that cannot apply, for lack of a
 	// declaration.
@@ -230,6 +233,9 @@ type CheckAsset struct {
 	ID        string                `json:"id"`
 	GitHub    *githubc.Repositories `json:"github,omitempty"`
 	Workspace *WorkspaceCheck       `json:"workspace,omitempty"`
+	// GCP is what Check read of a cloud root: the policies of its levels and
+	// each selected project's service accounts and keys.
+	GCP *gcp.Checked `json:"gcp,omitempty"`
 	// Probes are what Check read of the probes of the sites under a domain
 	// or url root.
 	Probes *web.ProbeEvidence `json:"probes,omitempty"`

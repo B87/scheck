@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/b87/scheck/internal/collector/gcp"
 	githubc "github.com/b87/scheck/internal/collector/github"
 	"github.com/b87/scheck/internal/collector/web"
 	"github.com/b87/scheck/internal/collector/workspace"
@@ -32,6 +33,8 @@ func (r *run) judge() map[string][]finding.Judgment {
 			out[ra.ID] = githubc.Judge(*ra.GitHub, r.githubContext(a))
 		case ra.Workspace != nil:
 			out[ra.ID] = workspace.Judge(*ra.Workspace, a.ID, r.workspaceView(a))
+		case ra.GCP != nil:
+			out[ra.ID] = gcp.Judge(*ra.GCP, a.ID, r.gcpView(a))
 		}
 	}
 	return out

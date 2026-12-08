@@ -5,8 +5,12 @@ reads, what each rule fires on, is disproved by and abstains on, its base severi
 what the report never claims. Status: design. It becomes contract as each step of G1
 lands ([ROADMAP.md](../ROADMAP.md), "G1 — GCP collector"); until then it describes the
 target, not the build. Step 1 is built: the gate's binding (`internal/engagement/gate/gcp.go`), the
-root bind, the organization's hierarchy walk, Recon wiring and the report's area predicate; no
-rule exists.
+root bind, the organization's hierarchy walk, Recon wiring and the report's area predicate. Step 2
+is built: the `getIamPolicy` class, the policy, service account and key reads, the IAM rules
+(`iam.go`, `keys.go`, `policy.go`, `tables.go`), Plan's project order and Check's reads
+(`selection.go`), the coverage plans (`coverage_plan.go`) and their engagement wiring
+(`internal/engagement/collect_gcp.go`); "As built in step 2" says where the build settles
+what this file leaves open.
 
 The maintainer decided its shape on 2026-12-08, from a `security-consultant` define pass
 of that day (rules, severities, coverage, wording, questions), a `modularity` design pass
@@ -34,6 +38,94 @@ nothing else.
 | 3 | firewall and Cloud SQL rules |
 | 4 | storage, backups and logging rules |
 | 5 | the credential warning, the declarations and the interview, coverage wording, the example under `docs/examples/`, the `make live` test (written; run only by the maintainer) |
+
+**As built in step 2** (2026-12-08; each is the implementing session's, for the maintainer
+to confirm):
+
+- *The `POST` registry.* `gate.PostClass` holds one class, `getIamPolicy`: its literal body,
+  the three Resource Manager URLs, `GCPADC` and the cited document. `testIamPermissions` is not
+  registered until "The credential check" is built (step 5). The gate sends the class's body
+  with `Content-Type: application/json`; an op names the class, never a body.
+- *Admission.* A folder's policy is admitted only for a folder the organization's walk
+  returned; a key list only for a service account the same project's current account list
+  returned, in this gate session (`refused:tenant_binding` otherwise). Re-reading the list's
+  first page starts the set again.
+- *Order and budget.* Check reads the organization's and each active folder's policy, then each
+  selected project in Plan's order: its policy, its account list to the last page, then each
+  account's keys (a disabled account's keys are not read). Plan's tiers (`TiersVersion`) are
+  `data.matters_most`, declared assets, then the rest by project id; the `data.backups` tier
+  arrives with that declaration (step 4). There is no project cap; `RequestBudget` (4,000) counts
+  Recon's sent requests too, and a cut is `limit_reached` with the selection line.
+- *Absent arrays.* A policy's absent `bindings` or `auditConfigs`, and an absent `members`, are
+  empty, as a list's absent array is (the gate's list rule); `null` or another shape leaves the
+  policy not whole. A key list is one unpaged response whose absent `keys` is empty.
+- *Fire before abstain.* A member with one grant that holds at the read fires, whatever
+  conditions its other grants carry; it abstains only when no grant can be shown to hold.
+- *Ownership.* A judgment about one project under an organization root belongs to the asset
+  that declares that project, else to the root; identity and personal-account judgments belong
+  to the root. `data.matters_most` naming an organization root also moves its declared
+  projects' findings (`internal/engagement/adjust.go`).
+- *Not yet read.* `gcp.sa_editor`'s `attribute:runs_workload` is never applied (the instance
+  list is step 3; the finding's "Not checked" line says so). The scanning credential's own key
+  is not marked: the bind summary does not carry `private_key_id` (a redaction hit there would
+  drop the principal). `PrivilegedRolesVersion`'s `object_delete` list arrives with its rule
+  (step 4). `people[].google` and `access.admins` for a cloud root are step 5: until then
+  `identity.unexpected_admin` abstains `unavailable:admins_not_declared` on every cloud root,
+  and attribution reads `people[].workspace` only.
+- *Coverage.* The Cloud configuration plan has three groups ("Access granted to anyone on the
+  project, folder or organization"; "Administrator roles held by service accounts, including
+  the default ones"; "Long-lived service account keys and their age") and names buckets,
+  databases and firewall rules as not read; "administrator roles held by people" is the
+  Identity plan's group "GCP administrator roles held by people (Owner and Editor)", beside
+  "GCP personal Google accounts and projects outside an organization". The plan's `Builds`
+  takes `cloud.admin_people`, `cloud.admin_service_accounts` and `cloud.keys` off the Cloud
+  configuration row's fixed list when every asset feeding the row judges them
+  ([report.md](report.md), "Coverage").
+- *Reason codes.* `unavailable:gcp_evidence`, `unavailable:gcp_inventory`,
+  `unavailable:iam_condition`, `unavailable:group_members`,
+  `unavailable:inherited_policy_not_read`, `unavailable:admins_not_declared` and
+  `unavailable:people_not_declared`, in the report's reason table.
+- *Subjects.* The kinds `cloud_level`, `cloud_member` and `service_account`. An account list
+  that failed abstains on `gcp:<project>/serviceAccounts`; a disproval over every level ("nobody
+  holds Owner or Editor", "no personal account") has no subject.
+- *The people rules over the whole root.* The three identity ids and
+  `gcp.personal_account_member` fire per holder on what was read, and give one judgment with
+  no subject per id over the root. It is a disproval only when nobody was found and nothing
+  stopped one; otherwise it abstains, whoever fired, and its "Not checked" line names, in one
+  sentence, each level whose policy read failed or was not whole, each level Check did not
+  reach, a hierarchy walk or selection that stopped short, the count of projects an exclude
+  entry dropped, and each level where a member of a kind scheck does not recognise holds any
+  role. Its reason is the first failed read's (a permission, say), else
+  `unavailable:gcp_inventory` for an unread or excluded project, else `unavailable:gcp_evidence`.
+  `identity.unexpected_admin`'s abstains `unavailable:admins_not_declared` on every cloud root
+  whoever holds Owner or Editor (a `domain:` holder included, which gets no judgment of that
+  id of its own), and never disproves until `access.admins` can name a cloud
+  root (step 5). `identity.unattributed_admin`'s over the root abstains
+  `unavailable:people_not_declared` when no `people` entry gives an address, as Plan's
+  not-judged line says, even when nobody holds Owner or Editor. An exclusion drop changes only these judgments over the root: it does not make
+  the root's population incomplete for the per-level rules, which judge the levels read.
+- *Federated principals are not recognised in G1.* A member that is not `user:`, `group:`,
+  `domain:`, `serviceAccount:`, `deleted:`, `allUsers` or `allAuthenticatedUsers` (a Workforce or
+  Workload Identity Federation `principal://` or `principalSet://`, or any other prefix) stops
+  the people rules' disproval over the root, as above; the member's value is not echoed in that
+  judgment. The public and service account rules keep deciding the level: an allow policy writes
+  anyone only as `allUsers` or `allAuthenticatedUsers`, and a service account only as
+  `serviceAccount:` (*unconfirmed*: Google's principal identifiers list other forms for deny
+  and principal access boundary policies; to verify in the live test, and if an allow policy
+  carries one, those rules stop disproving too), so such a member is in neither population (a
+  policy with one is still whole). `gcp.project_without_organization`'s list of Owners names
+  such a member as written, escaped when printed, as every member it lists. A redacted member
+  leaves the policy not whole, as before.
+- *"Checked:" lines.* A coverage group's "Checked: … on <levels>" counts only the levels whose
+  policy read was answered; a refused read is not counted, and "the organization" is said only
+  when its own read was answered.
+- *Recognized absence.* A service account's and a key's absent `disabled` means false (decided
+  2026-12-08, from Google's proto3 JSON mapping; to confirm in the live test). A `disabled` that
+  is present and not a boolean (`null` included) is not recognized: the key rule abstains
+  `unavailable:gcp_evidence` for that account.
+- *Not yet built.* The excerpt "a service account of the excluded project <id>" ("Roots and
+  binding", "Exclusion"): a binding that names such an account is judged where it is bound,
+  without the words (carried in [ROADMAP.md](../ROADMAP.md), G1).
 
 G1 has no blind development measurement: the lab's GCP part is not sealed before G1's
 first commit, and a seal made after G1's code exists is not blind for G1 (decided
@@ -320,9 +412,9 @@ forwarding rules, Cloud SQL instances, log sinks and the optional organization p
 read. Every op is a compiled request with typed parameters and a cursor; hosts are
 `cloudresourcemanager.googleapis.com`, `compute.googleapis.com`,
 `sqladmin.googleapis.com`, `storage.googleapis.com`, `iam.googleapis.com`,
-`logging.googleapis.com` and `orgpolicy.googleapis.com` (step 1 pins only
-`cloudresourcemanager.googleapis.com`; each later step adds its hosts to provider `"gcp"`
-with the ops that read them), under their own provider
+`logging.googleapis.com` and `orgpolicy.googleapis.com` (step 1 pinned
+`cloudresourcemanager.googleapis.com`, step 2 adds `iam.googleapis.com`; each later step adds
+its hosts to provider `"gcp"` with the ops that read them), under their own provider
 `"gcp"` with its own throttle and ceiling, so a Workspace rate-limit stop does not stop
 GCP. The token exchange stays on `oauth2.googleapis.com` under provider `"google"`.
 
@@ -374,20 +466,28 @@ field, redacted as every kept field is; its destination and writer identity are 
 
 **Recognized absence is a table, not a JSON default.** A field the provider omits when
 false or empty is pinned per field, with its document; every field not in the table is
-unknown when absent and the rule abstains. The three rows below are proposed: no input
-cites a provider document for any of them, so each is confirmed against the provider's
-document and a live response before it counts. Proto3 JSON drops false and empty values,
-which is how "unknown" becomes "pass" if this is not pinned.
+unknown when absent and the rule abstains. The bucket and Cloud SQL rows below are proposed:
+no input cites a provider document for any of them, so each is confirmed against the
+provider's document and a live response before it counts. Proto3 JSON drops false and empty
+values, which is how "unknown" becomes "pass" if this is not pinned.
 
 | Absent field | Means | Document |
 |---|---|---|
+| a service account's `disabled` | the account is not disabled | Google's proto3 JSON mapping, which leaves out a field holding its default value (decided 2026-12-08); to confirm in the live test |
+| a key's `disabled` | the key is not disabled | as above; to confirm in the live test |
 | a bucket's `versioning` | versioning is off | to pin: [11] and a live response |
 | a bucket's `retentionPolicy` | no retention policy | to pin: [11] and a live response |
 | `settings.ipConfiguration.authorizedNetworks` where `ipConfiguration` is present | no authorized network | to pin: [10] and a live response |
 
+With `disabled` in the table, `gcp.sa_key_user_managed` fires on an active user-managed key
+whose answer leaves `disabled` out, and Check reads the keys of an account whose answer leaves
+it out. A `disabled` that is present and not a boolean (`null` included) is not recognized:
+the rule abstains (`unavailable:gcp_evidence`) for that account.
+
 *To pin in the live test before the rule that needs it can disprove:* whether a Cloud
 SQL instance with no public address returns `ipv4Enabled: false` or omits it; whether a
-firewall rule, a service account, a key and a sink return `disabled: false` or omit it;
+firewall rule and a sink return `disabled: false` or omit it, and, to confirm the table's rows,
+that a service account and a key omit it when false;
 and whether `backupConfiguration.enabled`, `sslMode` and `softDeletePolicy` are returned
 when off or default. Until a field is in the table, its absence abstains. A Cloud SQL
 instance with no `backupConfiguration` is unknown, never "backups off".

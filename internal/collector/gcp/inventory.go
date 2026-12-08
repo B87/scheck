@@ -51,10 +51,12 @@ type Read struct {
 	// Repeats says the gate would end every later GCP read alike, so the
 	// walk stopped.
 	Repeats bool `json:"repeats,omitempty"`
+	// Sent says the gate sent the request: what the request budget counts.
+	Sent bool `json:"sent,omitempty"`
 }
 
 func readOf(op, parent string, r gate.Result) Read {
-	out := Read{Op: op, Parent: parent, RequestID: r.RequestID, Decision: r.Decision, Reason: r.Reason, Detail: r.Detail, Repeats: r.Repeats}
+	out := Read{Op: op, Parent: parent, RequestID: r.RequestID, Decision: r.Decision, Reason: r.Reason, Detail: r.Detail, Repeats: r.Repeats, Sent: r.Sent}
 	if r.Response != nil {
 		out.Status, out.Population, out.Truncated = r.Response.Status, r.Response.Population, r.Response.Truncated
 		out.Redactions, out.CollectedAt = r.Response.Redactions, r.Response.CollectedAt
@@ -142,6 +144,9 @@ type Evidence struct {
 	// that ended it.
 	Cut   string `json:"cut,omitempty"`
 	Notes []Note `json:"notes"`
+	// Check is what Check read of the root's selected projects: nil until
+	// Check runs (docs/spec/gcp-collector.md, "The shape of a run").
+	Check *Checked `json:"check,omitempty"`
 	asset string
 	// failed is the reason of the first list read that failed, the
 	// walk's reason when nothing stopped it outright.
@@ -150,7 +155,23 @@ type Evidence struct {
 
 // Reads are every request the collector made, in order.
 func (e Evidence) Reads() []Read {
-	return append([]Read{e.Binding.Read}, e.Walk...)
+	out := append([]Read{e.Binding.Read}, e.Walk...)
+	if e.Check != nil {
+		out = append(out, e.Check.reads()...)
+	}
+	return out
+}
+
+// spent counts the requests the gate sent for the root, against
+// RequestBudget.
+func (e Evidence) spent() int {
+	n := 0
+	for _, r := range e.Reads() {
+		if r.Sent {
+			n++
+		}
+	}
+	return n
 }
 
 // Listed says whether the organization's walk kept project id, and whether
@@ -360,7 +381,7 @@ func (e *Evidence) finish() {
 		if b.State != "ACTIVE" {
 			note("The project's state is " + b.State + ", so nothing in it is read.")
 		}
-		note("Project bound; no GCP security control is assessed in this build.")
+		note("Project bound; Check reads its IAM policy, service accounts and keys.")
 		return
 	}
 	count := fmt.Sprintf("%d", len(e.Projects.Items))
@@ -371,7 +392,7 @@ func (e *Evidence) finish() {
 	if e.Excluded > 0 {
 		detail += fmt.Sprintf("; excluded by your exclude entries %d", e.Excluded)
 	}
-	note(detail + ". No GCP security control is assessed in this build.")
+	note(detail + ". Check reads the IAM policies of the organization, its folders and each project, and each project's service accounts and keys.")
 	if !e.Projects.Complete {
 		why := "a list was not read whole"
 		switch e.Cut {
@@ -395,37 +416,3 @@ func firstNonEmpty(a, b string) string {
 	}
 	return b
 }
-
-// OutcomeStatus is the asset's collection result.
-type OutcomeStatus string
-
-const (
-	OutcomeComplete   OutcomeStatus = "complete"
-	OutcomeIncomplete OutcomeStatus = "incomplete"
-)
-
-// Outcome is the asset's collection result as the engagement records it,
-// worded by the collector.
-type Outcome struct {
-	Status OutcomeStatus
-	// Reason is the coverage reason when the root was not read whole.
-	Reason, Detail string
-}
-
-// Outcome says what Recon's reads amount to: in step 1, inventory only.
-func (e Evidence) Outcome() Outcome {
-	b := e.Binding
-	if !b.Bound() {
-		return Outcome{Status: OutcomeIncomplete, Reason: firstNonEmpty(b.Read.Reason, "failed"), Detail: "The GCP root was not bound; nothing was read."}
-	}
-	if b.Organization == "" && b.State != "ACTIVE" {
-		return Outcome{Status: OutcomeIncomplete, Reason: "unavailable:project_inactive", Detail: "The project is not active, so it was not read."}
-	}
-	if !e.Projects.Complete {
-		return Outcome{Status: OutcomeIncomplete, Reason: firstNonEmpty(e.Cut, "failed"), Detail: "GCP inventory is incomplete; notes show what was read."}
-	}
-	return Outcome{Status: OutcomeComplete, Detail: "GCP inventory read; no GCP rule is built yet."}
-}
-
-// RuleIDs are the finding ids the collector's rules decide: none in step 1.
-func RuleIDs() []string { return []string{} }

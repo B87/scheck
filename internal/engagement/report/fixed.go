@@ -1,6 +1,10 @@
 package report
 
-import "github.com/b87/scheck/internal/finding"
+import (
+	"slices"
+
+	"github.com/b87/scheck/internal/finding"
+)
 
 // FixedItem is one sub-item of an area's fixed list that no rule in this
 // version judges: a stable id and the words the report prints.
@@ -98,11 +102,36 @@ var fixedNotJudged = map[finding.Area][]FixedItem{
 
 // withFixedList gives an area row its fixed list: an unbuilt item leaves
 // the row at most partial and lifts nothing that was not checked
-// (docs/spec/report.md, "Coverage").
-func withFixedList(row Row, area finding.Area) Row {
-	row.NotJudged = fixedNotJudged[area]
+// (docs/spec/report.md, "Coverage"). An item a coverage plan on the row
+// judges (built) is left out of this row's list only: another provider's
+// asset in the same area still has it unbuilt.
+func withFixedList(row Row, area finding.Area, built []string) Row {
+	row.NotJudged = slices.DeleteFunc(slices.Clone(fixedNotJudged[area]), func(f FixedItem) bool { return slices.Contains(built, f.ID) })
 	if row.Mark == "assessed" && len(row.NotJudged) > 0 {
 		row.Mark = "partial"
 	}
 	return row
+}
+
+// builtFixed are the fixed items of area that every asset feeding the row
+// judges through its coverage plan (CoveragePlan.Builds): an item one fed
+// asset does not judge stays on the list.
+func (b *builder) builtFixed(area finding.Area) []string {
+	var built []string
+	first := true
+	for _, a := range b.in.Assets {
+		if !feeds(area, a) || a.ReadWith != "" {
+			continue
+		}
+		var ids []string
+		if plan := planOf(a, area); plan != nil && len(a.Judged) > 0 {
+			ids = plan.Builds
+		}
+		if first {
+			built, first = slices.Clone(ids), false
+			continue
+		}
+		built = slices.DeleteFunc(built, func(id string) bool { return !slices.Contains(ids, id) })
+	}
+	return built
 }

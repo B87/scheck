@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -50,12 +51,38 @@ func gcpTestOps() []Op {
 	}
 }
 
+// gcpIAMTestOps are step 2's reads: the policy reads of the reviewed POST
+// class at each level, a project's service accounts and one account's
+// user-managed keys, as the collector declares them.
+func gcpIAMTestOps() []Op {
+	base := func(id, u, subject string, params []Param, keep []string) Op {
+		return Op{ID: id, Provider: "gcp", Method: GET, URL: u, Subject: subject, Params: params, Level: Observe, Auth: GCPADC,
+			Accept: []string{"application/json"}, Keep: keep, MaxBytes: 1 << 20}
+	}
+	policy := []string{"bindings.role", "bindings.members", "bindings.condition.expression", "auditConfigs.service", "auditConfigs.auditLogConfigs.logType", "auditConfigs.auditLogConfigs.exemptedMembers"}
+	post := func(op Op) Op { op.Method, op.Post = POST, GetIAMPolicy; return op }
+	project := []Param{{Name: "project", Type: GCPProject}}
+	org := []Param{{Name: "organization", Type: GCPOrganization}}
+	accounts := base("gcp.service_accounts", gcpAccountsURL, "cloud:gcp:{project}", append(slices.Clone(project), Param{Name: "page_token", Type: Cursor, Optional: true}), []string{"email", "disabled"})
+	accounts.List = &List{Items: "accounts", Kind: KindOther, Next: &Pages{Param: "page_token", Field: "nextPageToken"}, MaxPages: 10}
+	keys := base("gcp.service_account_keys", gcpKeysURL, "cloud:gcp:{project}", append(slices.Clone(project), Param{Name: "service_account", Type: GCPServiceAccount}), []string{"name", "keyType", "keyOrigin", "validAfterTime", "validBeforeTime", "disabled"})
+	keys.List = &List{Items: "keys", Kind: KindOther}
+	return []Op{
+		post(base("gcp.project_iam", gcpProjectIAMURL, "cloud:gcp:{project}", project, policy)),
+		post(base("gcp.folder_iam", gcpFolderIAMURL, "cloud:gcp:organizations/{organization}", append(slices.Clone(org), Param{Name: "folder", Type: GCPFolder}), policy)),
+		post(base("gcp.organization_iam", gcpOrganizationIAMURL, "cloud:gcp:organizations/{organization}", org, policy)),
+		accounts, keys,
+	}
+}
+
 // gcpFake is the token endpoint and Resource Manager: it records each token
 // form and every API path, and answers from reply.
 type gcpFake struct {
-	mu     sync.Mutex
-	forms  []url.Values
-	paths  []string
+	mu    sync.Mutex
+	forms []url.Values
+	paths []string
+	// posts are each POST's path and body, as sent.
+	posts  []string
 	token  *server
 	api    *server
 	reply  func(r *http.Request) (int, string)
@@ -64,7 +91,7 @@ type gcpFake struct {
 
 func newGCPWorld(t *testing.T, roots ...string) (*world, *gcpFake) {
 	w := newWorld(t)
-	w.ops = gcpTestOps()
+	w.ops = append(gcpTestOps(), gcpIAMTestOps()...)
 	w.scope.roots = append(w.scope.roots, roots...)
 	f := &gcpFake{}
 	cert := w.leaf([]string{"oauth2.googleapis.com"}, time.Now().Add(time.Hour), false)
@@ -77,20 +104,37 @@ func newGCPWorld(t *testing.T, roots ...string) (*world, *gcpFake) {
 		f.mu.Unlock()
 		jsonReply(200, fmt.Sprintf(`{"access_token":"gcp-access-token-%d-0123456789","token_type":"Bearer","expires_in":3600,"scope":%q}`, n, gcpScope))(rw, r)
 	})
-	apiCert := w.leaf([]string{"cloudresourcemanager.googleapis.com"}, time.Now().Add(time.Hour), false)
-	f.api = w.serve("cloudresourcemanager.googleapis.com", "142.250.0.12", 443, &apiCert, func(rw http.ResponseWriter, r *http.Request) {
+	api := func(rw http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
 		f.paths = append(f.paths, r.URL.Path+"?"+r.URL.RawQuery)
+		if r.Method == http.MethodPost {
+			f.posts = append(f.posts, r.URL.Path+" "+string(body))
+		}
 		reply := f.reply
 		f.mu.Unlock()
-		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer gcp-access-token-") || r.Method != http.MethodGet || r.Header.Get("X-Goog-User-Project") != "" {
+		// The one POST Google Cloud takes from scheck is the policy read,
+		// with its literal body; every other request is a GET with none.
+		post := r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, ":getIamPolicy") && string(body) == `{"options":{"requestedPolicyVersion":3}}` && r.Header.Get("Content-Type") == "application/json"
+		get := r.Method == http.MethodGet && len(body) == 0
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer gcp-access-token-") || !post && !get || r.Header.Get("X-Goog-User-Project") != "" {
 			jsonReply(401, `{}`)(rw, r)
 			return
 		}
-		status, body := reply(r)
-		jsonReply(status, body)(rw, r)
-	})
+		status, out := reply(r)
+		jsonReply(status, out)(rw, r)
+	}
+	apiCert := w.leaf([]string{"cloudresourcemanager.googleapis.com"}, time.Now().Add(time.Hour), false)
+	f.api = w.serve("cloudresourcemanager.googleapis.com", "142.250.0.12", 443, &apiCert, api)
+	iamCert := w.leaf([]string{"iam.googleapis.com"}, time.Now().Add(time.Hour), false)
+	w.serve("iam.googleapis.com", "142.250.0.13", 443, &iamCert, api)
 	return w, f
+}
+
+func (f *gcpFake) postsSent() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.posts)
 }
 
 func (f *gcpFake) apiPaths() []string {
@@ -543,10 +587,10 @@ func TestGCPExpiredTokenNeedsANewBind(t *testing.T) {
 }
 
 func TestGCPProviderIsPinned(t *testing.T) {
-	if p := providers["gcp"]; !slices.Equal(p.hosts, []string{"cloudresourcemanager.googleapis.com"}) || p.rate != providers["google"].rate || p.concurrency != providers["google"].concurrency {
+	if p := providers["gcp"]; !slices.Equal(p.hosts, []string{"cloudresourcemanager.googleapis.com", "iam.googleapis.com"}) || p.rate != providers["google"].rate || p.concurrency != providers["google"].concurrency {
 		t.Fatalf("%+v", p)
 	}
-	reg, err := NewRegistry(gcpTestOps()...)
+	reg, err := NewRegistry(append(gcpTestOps(), gcpIAMTestOps()...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -555,8 +599,9 @@ func TestGCPProviderIsPinned(t *testing.T) {
 		t.Fatalf("%+v", token)
 	}
 	for id, c := range reg.ops {
-		if c.Auth == GCPADC && (!c.google || !c.projectFirst || c.Method != GET) {
-			t.Fatalf("%s is not a projected Google GET", id)
+		post := c.Method == POST && c.Post == GetIAMPolicy && strings.HasSuffix(c.URL, ":getIamPolicy")
+		if c.Auth == GCPADC && (!c.google || !c.projectFirst || c.Method != GET && !post) {
+			t.Fatalf("%s is not a projected Google GET or policy read", id)
 		}
 	}
 }

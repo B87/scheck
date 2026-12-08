@@ -236,9 +236,16 @@ shortfall to distinguish retained reads from missing reads; missing Members
 permission asks for owner authorization and then resume.
 A declared root of an unbuilt kind (such as a network root) is reported as
 `collector_not_built` and the run exits 2. Tell the user what was not assessed, never
-that it is fine. A GCP root is read for inventory only in this build: its cloud, data and
-logging rows say "inventory only; no GCP security control was assessed", and a declared
-project its organization does not hold is `unavailable:not_in_organization` (exit 2).
+that it is fine. A GCP root's IAM is judged in this build (public grants on projects, folders
+and the organization, Owner and Editor on service accounts and people, personal Google
+accounts, a project with no organization, long-lived service account keys), under Cloud
+configuration and Identity and access; its data and logging rows say "no GCP rule for this
+area is built in this version". `identity.unexpected_admin` always abstains on a cloud root
+(`unavailable:admins_not_declared`: expected administrators cannot be declared for one yet),
+and the people rules never say "nobody" over a root where a policy was not read whole, a
+project was excluded or not reached, or a member of a kind scheck does not recognise (a
+federated `principal://` identity) holds a role. A declared project its organization does
+not hold is `unavailable:not_in_organization` (exit 2).
 
 Google Workspace roots collect tenant/domain/alias, organizational-unit and user
 inventory and evaluate identity/admin rules: declared and unattributed admins,

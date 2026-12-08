@@ -1015,8 +1015,10 @@ The report prints what left the machine as one fixed block (`report.md`, "The re
 endpoint (`oauth2.googleapis.com/token`), op class `credential_exchange`. The
 credential source builds its body, its response never enters the evidence path, and it
 is audited with its status only. There is no GraphQL in 0.0.2. From 0.0.3 G1 (decided
-2026-12-08, planned) the gate admits exactly two classes of read-only `POST` for GCP, each a
-reviewed registry entry with a literal body template and a cited provider document:
+2026-12-08; `getIamPolicy` built in step 2, `testIamPermissions` planned for step 5) the gate
+admits exactly two classes of read-only `POST` for GCP, each a reviewed registry entry
+(`gate.PostClass` in `internal/engagement/gate/op.go`) with a literal body template and a
+cited provider document:
 `getIamPolicy` on a project, folder or organization, with the literal body
 `{"options":{"requestedPolicyVersion":3}}`, and `testIamPermissions` on a project (and, to
 verify in the live test, an organization), with a literal, versioned list of permissions
@@ -1032,7 +1034,7 @@ surface's own token, minted with exactly its one scope by its own audited exchan
 never the baseline token (a per-mailbox surface, one token per admitted mailbox, acting
 as that account and admitted from current inventory before each exchange); the gate
 refuses it when the profile does not select the surface ([workspace-collector.md](workspace-collector.md#credential-files-and-profiles)).
-From 0.0.3 G1 (planned, not built) a GCP op takes the token of the same credential file, minted with the one scope
+From 0.0.3 G1 (built in step 1; `quota_project` planned for step 5) a GCP op takes the token of the same credential file, minted with the one scope
 `https://www.googleapis.com/auth/cloud-platform` (the APIs it reads do not all document a
 read-only scope, so read-only is enforced by the declared list and the roles granted), and,
 when the engagement file sets `assets.<cloud root>.quota_project` (an in-scope project), an
@@ -1047,7 +1049,7 @@ when the engagement file sets `assets.<cloud root>.quota_project` (an in-scope p
   ADC. Directory reads, the optional OAuth grant read and the optional Gmail forwarding
   read (a service account only, one token per admitted mailbox) are built
   ([workspace-collector.md](workspace-collector.md#credential-files-and-profiles)).
-- **GCP (0.0.3 G1, planned):** the same application default credentials file or service-account JSON,
+- **GCP (0.0.3 G1, built):** the same application default credentials file or service-account JSON,
   restricted to `authorized_user` and `service_account`, through the loader Workspace
   shares. No Cloud Asset role is read or recommended: G1 does not use Cloud Asset
   Inventory ([gcp-collector.md](gcp-collector.md#credentials)).

@@ -1323,6 +1323,7 @@ condition holds on what Recon read. Rules the engagement can read but that will 
 - When `intent.not_exposed` has URLs and the vantage is not `internet`: "`web.restricted_reachable` will not be judged for <n> URLs under `intent.not_exposed`: this run's vantage is <not given|vpn|lan>; run with `--vantage internet` from a network outside your VPN and office."
 - "`svc.listens_beyond_declared` on `<host>` will not be judged: no service on this host is declared for localhost, lan or vpn (`expected_services`)." It is also named when entries exist but none has a narrow audience.
 - "`workspace.external_forwarding` on `<asset>` will not be judged: `authorization.mailboxes` authorizes no mailbox, so no forwarding settings are read."
+- Per bound cloud root (0.0.3 G1, worded by `gcp.NotJudged`): "`identity.unexpected_admin` on `<asset>` will not be judged: `access.admins` cannot list a cloud root's administrators in this version, so scheck cannot tell an expected Owner or Editor from an unexpected one."; when no `people` entry gives a Workspace address, "`identity.unattributed_admin` on `<asset>` will not be judged: no `people` entry gives a Workspace address, so scheck cannot say whose the accounts holding Owner or Editor are."; and for a project root with an organization or folder parent, "Roles granted above `<asset>` will not be read: its folder's and organization's policies are read only under an organization root, so Owner or Editor granted there is not judged."
 
 Declarations that are absent and change what is raised or ranked:
 
@@ -1336,8 +1337,8 @@ Declarations that are absent and change what is raised or ranked:
 R1, R2 and R6 are left off the list on purpose.
 
 The Plan document, `plan.json`, lists each host's planned and disabled checks, each GitHub
-root's repository order and each Workspace tenant's account order above, and the
-not-judged list. Its `checklist` stays empty: a rule family's order is the rules' own, and
+root's repository order, each Workspace tenant's account order and each cloud root's
+project order (`gcp`, 0.0.3 G1) above, and the not-judged list. Its `checklist` stays empty: a rule family's order is the rules' own, and
 context narrows none of them in 0.0.2.
 
 **Follow-up reads** (built, E9 step 7). A follow-up is a row of a static table

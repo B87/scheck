@@ -31,6 +31,17 @@ func (r *run) declarations() severity.Declarations {
 		}
 		d.MattersMost = append(d.MattersMost, severity.Matter{Asset: id, Name: name, What: m.What,
 			Key: fmt.Sprintf("data.matters_most[%d]", i)})
+		if strings.HasPrefix(id, "cloud:gcp:organizations/") {
+			// An organization root moves the findings on every project read
+			// under it: a project declared as an asset owns its own
+			// (docs/spec/gcp-collector.md, "Rules").
+			for _, a := range r.res.Assets {
+				if a.Kind == KindCloud && a.Root == id && a.ID != id {
+					d.MattersMost = append(d.MattersMost, severity.Matter{Asset: a.ID, Name: name, What: m.What,
+						Key: fmt.Sprintf("data.matters_most[%d]", i)})
+				}
+			}
+		}
 	}
 	d.Internet = map[string]string{}
 	for _, a := range r.res.Assets {

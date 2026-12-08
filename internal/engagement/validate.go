@@ -1348,6 +1348,10 @@ func words(kind string) string {
 		return "URL"
 	case "org_unit":
 		return "organizational unit"
+	case "cloud_level":
+		return "project, folder or organization"
+	case "cloud_member":
+		return "role member"
 	}
 	return strings.ReplaceAll(kind, "_", " ")
 }

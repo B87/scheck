@@ -10,22 +10,30 @@ import (
 	"github.com/b87/scheck/internal/engagement/gate"
 )
 
-func TestSurfaceIsTheStepOneReads(t *testing.T) {
+func TestSurfaceIsTheDeclaredReads(t *testing.T) {
 	if _, err := gate.NewRegistry(Ops...); err != nil {
 		t.Fatal(err)
 	}
 	var ids []string
 	for _, op := range Ops {
 		ids = append(ids, op.ID)
-		if op.Method != gate.GET || op.Auth != gate.GCPADC || op.Provider != "gcp" || !strings.HasPrefix(op.URL, "https://cloudresourcemanager.googleapis.com/v3/") {
-			t.Fatalf("%s is not a Resource Manager read", op.ID)
+		if op.Auth != gate.GCPADC || op.Provider != "gcp" {
+			t.Fatalf("%s is not a GCP read", op.ID)
+		}
+		rm := strings.HasPrefix(op.URL, "https://cloudresourcemanager.googleapis.com/v3/")
+		iam := strings.HasPrefix(op.URL, "https://iam.googleapis.com/v1/projects/{project}/serviceAccounts")
+		switch {
+		case op.Method == gate.GET && op.Post == "" && (rm || iam):
+		case op.Method == gate.POST && op.Post == gate.GetIAMPolicy && rm && strings.HasSuffix(op.URL, ":getIamPolicy"):
+		default:
+			t.Fatalf("%s is neither a GET nor the reviewed getIamPolicy POST", op.ID)
 		}
 	}
-	if strings.Join(ids, ",") != "gcp.root_project,gcp.root_organization,gcp.projects,gcp.folders" {
+	if strings.Join(ids, ",") != "gcp.root_project,gcp.root_organization,gcp.projects,gcp.folders,gcp.project_iam,gcp.folder_iam,gcp.organization_iam,gcp.service_accounts,gcp.service_account_keys" {
 		t.Fatal(ids)
 	}
-	if len(RuleIDs()) != 0 {
-		t.Fatal("step 1 builds no rule")
+	if len(RuleIDs()) != 10 {
+		t.Fatal(RuleIDs())
 	}
 }
 

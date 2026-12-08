@@ -40,9 +40,9 @@ var providers = map[string]provider{
 	// Google Cloud's own provider, so a Workspace rate-limit stop does not
 	// stop GCP; the ceiling is the Workspace provider's. Its token exchange
 	// stays on oauth2.googleapis.com under "google". Step 1 reads Resource
-	// Manager only; later steps add their hosts (docs/spec/gcp-collector.md,
+	// Manager; step 2 adds IAM; later steps add their hosts (docs/spec/gcp-collector.md,
 	// "Reads and projections").
-	"gcp":    {display: "Google Cloud", pages: pageMetadata{cursor: "pageToken", size: "pageSize"}, source: "gcp", hosts: []string{"cloudresourcemanager.googleapis.com"}, concurrency: 2, rate: 5},
+	"gcp":    {display: "Google Cloud", pages: pageMetadata{cursor: "pageToken", size: "pageSize"}, source: "gcp", hosts: []string{"cloudresourcemanager.googleapis.com", "iam.googleapis.com"}, concurrency: 2, rate: 5},
 	"crt.sh": {source: "crt.sh", operator: "Sectigo", hosts: []string{"crt.sh"}, concurrency: 1, rate: 1, timeout: 60 * time.Second},
 	"web":    {web: true},
 }

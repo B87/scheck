@@ -61,7 +61,7 @@ func gcpRun(t *testing.T, raw string, f *fakeGoogle) (*Outcome, *RunDir) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"oauth2.googleapis.com", "cloudresourcemanager.googleapis.com"},
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"oauth2.googleapis.com", "cloudresourcemanager.googleapis.com", "iam.googleapis.com"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true,
 		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
@@ -193,16 +193,25 @@ func TestReconBindsAGCPProjectRoot(t *testing.T) {
 		return 404, `{}`
 	}}
 	out, dir := gcpRun(t, gcpProjectFile, f)
-	if got := f.seen(); len(got) != 1 || got[0] != "/v3/projects/example-prod?" {
+	if got := strings.Join(f.seen(), " "); got != "/v3/projects/example-prod? /v3/projects/example-prod:getIamPolicy? /v1/projects/example-prod/serviceAccounts?pageSize=100" {
 		t.Fatalf("sent %v", got)
 	}
 	a := out.Report.Assets[0]
-	if a.Status != StatusCollected || a.Collector == nil || *a.Collector != "gcp" || out.ExitCode() != 0 {
+	// The project has no parent: gcp.project_without_organization fires
+	// from the bind alone; the policy and account reads Google refused
+	// leave the rest undecided.
+	if a.Collector == nil || *a.Collector != "gcp" || out.ExitCode() != 1 {
 		t.Fatalf("%+v exit %d", a, out.ExitCode())
 	}
-	for _, area := range []string{"cloud", "data", "logging"} {
+	if len(out.Report.Findings) != 1 || out.Report.Findings[0].ID != "gcp.project_without_organization" {
+		t.Fatalf("%+v", out.Report.Findings)
+	}
+	if row := gcpRow(t, out, "cloud"); row.Mark != "not_assessed" {
+		t.Fatalf("%+v", row)
+	}
+	for _, area := range []string{"data", "logging"} {
 		row := gcpRow(t, out, area)
-		if row.Mark != "not_assessed" || row.Population == nil || row.Population.Read != 1 || row.Reasons[0].Reason != "no_rule" || !strings.Contains(row.Reasons[0].Detail, "no GCP security control was assessed") {
+		if row.Mark != "not_assessed" || row.Population == nil || row.Population.Read != 1 || row.Reasons[0].Reason != "no_rule" || !strings.Contains(row.Reasons[0].Detail, "no GCP rule for this area is built") {
 			t.Fatalf("%s: %+v", area, row)
 		}
 	}
@@ -268,7 +277,9 @@ func TestReconWalksAGCPOrganization(t *testing.T) {
 		return 404, `{}`
 	}}
 	out, dir := gcpRun(t, gcpOrgFile, f)
-	if got := f.seen(); len(got) != 7 {
+	// The walk's seven reads, then Check: the organization's and the
+	// folder's policies, and each project's policy and account list.
+	if got := f.seen(); len(got) != 15 {
 		t.Fatalf("sent %v", got)
 	}
 	for _, p := range f.seen() {

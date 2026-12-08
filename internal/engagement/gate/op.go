@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -62,6 +63,62 @@ const (
 	Principal          Class = "principal"
 	CredentialExchange Class = "credential_exchange" //nolint:gosec // an op class, not a credential
 )
+
+// PostClass names a reviewed read-only POST: a provider method that is a
+// POST by the provider's definition and changes nothing. The gate's
+// postClasses table owns its literal body, the URL templates it may be sent
+// to and the provider document that defines it; an op only names the
+// class, and no caller supplies a body (docs/spec/scope.md, "Methods and
+// credentials").
+type PostClass string
+
+// The reviewed read-only POST classes.
+const (
+	// GetIAMPolicy reads a Resource Manager project, folder or
+	// organization's IAM policy (docs/spec/gcp-collector.md, "Boundary").
+	GetIAMPolicy PostClass = "getIamPolicy"
+)
+
+// postClass is one reviewed class: its literal body, the compiled URL
+// templates it may be sent to, the binding it needs and the provider
+// document that defines the method as a read.
+type postClass struct {
+	body string
+	urls []string
+	auth Auth
+	doc  string
+}
+
+// postClasses is the registry of reviewed read-only POSTs. A POST op
+// outside it is refused, and its body is never anything but the literal
+// here. testIamPermissions arrives with the credential check (G1 step 5).
+var postClasses = map[PostClass]postClass{
+	GetIAMPolicy: {
+		body: `{"options":{"requestedPolicyVersion":3}}`,
+		urls: []string{gcpProjectIAMURL, gcpFolderIAMURL, gcpOrganizationIAMURL},
+		auth: GCPADC,
+		doc:  "https://docs.cloud.google.com/resource-manager/reference/rest/v3/projects/getIamPolicy",
+	},
+}
+
+// checkPostClasses is the invariants test of the registry: every class has
+// a literal JSON body with no placeholder, at least one compiled URL, a
+// binding and a cited https provider document.
+func checkPostClasses() error {
+	for name, pc := range postClasses {
+		var v any
+		if name == "" || pc.body == "" || placeholder.MatchString(pc.body) || json.Unmarshal([]byte(pc.body), &v) != nil {
+			return fmt.Errorf("read-only POST class %q has no literal JSON body", name)
+		}
+		if len(pc.urls) == 0 || pc.auth == NoAuth {
+			return fmt.Errorf("read-only POST class %q names no URL or binding", name)
+		}
+		if !strings.HasPrefix(pc.doc, "https://") {
+			return fmt.Errorf("read-only POST class %q cites no provider document", name)
+		}
+	}
+	return nil
+}
 
 // Auth names how a credential binds to an op. The gate attaches it after
 // admission; a collector never holds one.
@@ -241,6 +298,12 @@ const (
 	GCPProject
 	GCPOrganization
 	GCPParent
+	// GCPFolder is a folder's number, admitted only from the organization
+	// walk's folders; GCPServiceAccount a service account's email, admitted
+	// only from the current service-account list of the same project
+	// (docs/spec/gcp-collector.md, "Admission of parameters").
+	GCPFolder
+	GCPServiceAccount
 )
 
 // Param is one typed parameter. An optional parameter may be left out; it
@@ -273,6 +336,9 @@ type Op struct {
 	Class   Class
 	Level   Level
 	Auth    Auth
+	// Post names the reviewed read-only POST class of a POST read, whose
+	// body the gate's registry holds; empty for any other op.
+	Post PostClass
 	// Surface is the compiled Workspace credential an op uses; the gate
 	// maps it to one scope, and a collector never names a scope.
 	Surface      WorkspaceSurface
@@ -356,6 +422,9 @@ type compiled struct {
 	// what a GCP hierarchy list returns ("projects" or "folders"). Both are
 	// set from the compiled templates in gcp.go, never by a collector.
 	gcpBind, gcpWalk string
+	// gcpAccounts says the op lists a project's service accounts, whose
+	// kept emails admit that project's key lists (gcp.go).
+	gcpAccounts bool
 	// sig is a probe op's compiled signature.
 	sig *regexp.Regexp
 }
@@ -429,14 +498,24 @@ func checkDeclaration(op Op) (provider, error) {
 	switch op.Method {
 	case GET, HEAD, TLS:
 	case POST:
-		if op.Class != CredentialExchange {
-			return provider{}, errors.New("POST is allowed only for a credential exchange")
+		if op.Class == CredentialExchange && op.Post == "" {
+			break
+		}
+		pc, ok := postClasses[op.Post]
+		if op.Class != Read || !ok {
+			return provider{}, errors.New("POST is allowed only for a credential exchange or a reviewed read-only class")
+		}
+		if !slices.Contains(pc.urls, op.URL) || op.Auth != pc.auth {
+			return provider{}, fmt.Errorf("a %s POST goes only to its class's compiled URLs, with its binding", op.Post)
 		}
 	default:
 		return provider{}, fmt.Errorf("method %q is not GET, HEAD, TLS or POST", op.Method)
 	}
 	if op.Class == CredentialExchange && op.Method != POST {
 		return provider{}, errors.New("a credential exchange is a POST")
+	}
+	if op.Post != "" && op.Method != POST {
+		return provider{}, errors.New("only a POST names a read-only POST class")
 	}
 	if op.Class != Read && op.Class != Principal && op.Class != CredentialExchange {
 		return provider{}, fmt.Errorf("class %q is unknown", op.Class)
@@ -474,7 +553,7 @@ func parseTemplate(op Op) (c *compiled, rawQuery string, wholePath bool, err err
 // declareParams checks each parameter's name and type.
 func (c *compiled) declareParams(prov provider, wholePath bool) error {
 	for _, p := range c.Params {
-		if p.Name == "" || p.Type < Login || p.Type > GCPParent {
+		if p.Name == "" || p.Type < Login || p.Type > GCPServiceAccount {
 			return fmt.Errorf("parameter %q has no type", p.Name)
 		}
 		if _, dup := c.types[p.Name]; dup {
@@ -642,7 +721,7 @@ func (c *compiled) checkResponse(prov provider) error {
 	if c.Method != TLS && c.MaxBytes <= 0 {
 		return errors.New("declares no size cap")
 	}
-	if !prov.web && c.Method == GET && len(c.Keep) == 0 && c.Class != CredentialExchange {
+	if !prov.web && (c.Method == GET || c.Post != "") && len(c.Keep) == 0 && c.Class != CredentialExchange {
 		return errors.New("declares no fields it keeps")
 	}
 	if err := c.checkCIResources(); err != nil {
@@ -783,7 +862,7 @@ func (c *compiled) validateBody() error {
 	if (len(op.Keep) > 0 || op.List != nil) && !c.json {
 		return errors.New("keeps fields or lists items, so it accepts only JSON")
 	}
-	if c.json && op.Method == GET && len(op.Keep) == 0 {
+	if c.json && (op.Method == GET || op.Post != "") && len(op.Keep) == 0 {
 		return errors.New("accepts JSON but declares no fields it keeps")
 	}
 	for _, k := range op.Keep {
@@ -898,6 +977,9 @@ type Registry struct {
 // NewRegistry validates every op and refuses the list on the first broken
 // invariant, naming it.
 func NewRegistry(ops ...Op) (*Registry, error) {
+	if err := checkPostClasses(); err != nil {
+		return nil, err
+	}
 	r := &Registry{ops: map[string]*compiled{}}
 	for _, op := range ops {
 		c, err := validate(op)
@@ -1051,6 +1133,16 @@ func bindValue(t ParamType, v string) (string, error) {
 	case GCPParent:
 		if !gcpParentRE.MatchString(v) {
 			return "", errors.New("not organizations/<number> or folders/<number>")
+		}
+		return v, nil
+	case GCPFolder:
+		if !gcpNumberRE.MatchString(v) {
+			return "", errors.New("not a Google Cloud folder number")
+		}
+		return v, nil
+	case GCPServiceAccount:
+		if !gcpServiceAccountRE.MatchString(v) {
+			return "", errors.New("not a Google Cloud service account email")
 		}
 		return v, nil
 	}

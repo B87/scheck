@@ -557,6 +557,13 @@ the target:
 | `unavailable:forbidden_unrecognized` | Google refused the read for a reason scheck does not recognize; nothing is concluded from it |
 | `unavailable:not_in_organization` | the organization's whole hierarchy, as read, does not hold this project |
 | `unavailable:tenant_binding` | the provider's answer did not name the declared root, so nothing was bound or read |
+| `unavailable:gcp_evidence` | the Google Cloud evidence it needs was missing or not recognized |
+| `unavailable:gcp_inventory` | not every project of the root was read, so a check could show a problem but not rule one out |
+| `unavailable:iam_condition` | the role is granted with a condition scheck does not interpret |
+| `unavailable:group_members` | the role is held by a group, and the group's members are not read in this version |
+| `unavailable:inherited_policy_not_read` | roles granted on the folder or organization above the project were not read; someone may hold Owner there |
+| `unavailable:admins_not_declared` | who is expected to administer a cloud root cannot be declared in this version, so an expected administrator cannot be told from an unexpected one |
+| `unavailable:people_not_declared` | no people entry names this account, or gives the details this check needs |
 | `unavailable:mailbox_inactive` | the account list did not report the account active with a mailbox |
 | `unavailable:mailbox_authorization_missing` | the engagement file records no approval for signing in as mailboxes for this asset; to check forwarding, have whoever approves access to staff mailboxes approve it, add `authorization.mailboxes`, and run again |
 | `unavailable:mailbox_authorization_expired` | the approval to sign in as mailboxes has ended or has not yet started; renew the approval and update `expires`, or wait until `date`, and run again |
@@ -754,6 +761,16 @@ that is not renamed when its words change.
   fixed logging list replaces it. A collector's free-text limit carries no fixed id and may
   still overlap an item (Workspace forwarding, GitHub OIDC); deferred in the roadmap. An
   "inventory only" limit is added only for an inventory that was read.
+
+- *Built for one provider.* An item whose rule lands for one provider of an area, while
+  another provider the area names has none, stays in `fixed.go`; a collector's coverage plan
+  names it in `Builds`, and a row leaves it off only when every asset feeding the row judges
+  it (`builtFixed`). The GCP plan (0.0.3 G1 step 2) builds `cloud.admin_people`,
+  `cloud.admin_service_accounts` and `cloud.keys`, so a report with a judged GCP root does
+  not list them under Cloud configuration, and a report without one still does. A cloud
+  root, or a project read with it, whose collector judged other areas says "no GCP rule for
+  this area is built in this version" on the rows it feeds without a plan (data, logging),
+  never "inventory only".
 
 An item moves left only when a rule for it lands, and a golden pins each row.
 
@@ -1008,7 +1025,7 @@ one id graded differently.
 |---|---|
 | `key` | `{id, asset, subject}`: the join key for acceptance, grouping and comparing runs |
 | `asset_name`, `bound_id` | the `assets` name; for a name found under a domain root and not declared, the name; else the id. The bound id or null. The asset beside it carries `bound_id_source`: `machine_id` (a host's machine identifier), `provider_id` (a tenant's own id) or `hostname` (the fallback for a host whose identifier was unreadable, truncated or hidden by a redaction rule); only the first two name an identity across runs |
-| `subject` | `{kind, key, label, provider_id?, person?}`. `kind` is declared per finding definition (`account`, `org_unit`, `group`, `deploy_key`, `token`, `principal`, `oauth_app`, `service`, `repository`, `workflow`, `branch`, `webhook`, `invitation`, `secret_location`, `dependency_alert`, `dns_name`, `dns_record`, `url`, `origin`, `mail_domain`, `dkim_selector`, `spf_mechanism`, `mail_forward`, `package`, `declaration`). `key` is short and typable, what `accepted_risks[].subject` takes; `label` is what a human needs to recognise it, built only from fields rules read; `provider_id` survives a rename; `person` is the `people` handle when attributed |
+| `subject` | `{kind, key, label, provider_id?, person?}`. `kind` is declared per finding definition (`account`, `org_unit`, `group`, `deploy_key`, `token`, `principal`, `oauth_app`, `service`, `repository`, `workflow`, `branch`, `webhook`, `invitation`, `secret_location`, `dependency_alert`, `dns_name`, `dns_record`, `url`, `origin`, `mail_domain`, `dkim_selector`, `spf_mechanism`, `mail_forward`, `package`, `declaration`, and for GCP `cloud_level`, `cloud_member`, `service_account`). `key` is short and typable, what `accepted_risks[].subject` takes; `label` is what a human needs to recognise it, built only from fields rules read; `provider_id` survives a rename; `person` is the `people` handle when attributed |
 | `id`, `title` | `id` is the join key into `scheck explain` |
 | `area` | one of the ten area keys; required on every finding definition |
 | `category` | the collector's own grouping |

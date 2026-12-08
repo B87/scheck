@@ -1,11 +1,168 @@
 {
   "acceptances": [],
-  "assessments": [],
+  "assessments": [
+    {
+      "asset": "cloud:gcp:example-prod",
+      "complete": true,
+      "id": "gcp.public_admin_binding",
+      "instances": 0,
+      "reads": [
+        "request:g000012"
+      ],
+      "status": "not_matched"
+    },
+    {
+      "asset": "cloud:gcp:example-prod",
+      "complete": true,
+      "id": "gcp.public_binding",
+      "instances": 0,
+      "reads": [
+        "request:g000012"
+      ],
+      "status": "not_matched"
+    },
+    {
+      "asset": "cloud:gcp:example-prod",
+      "complete": true,
+      "id": "gcp.sa_editor",
+      "instances": 1,
+      "reads": [
+        "request:g000012"
+      ],
+      "status": "matched"
+    },
+    {
+      "asset": "cloud:gcp:example-prod",
+      "complete": true,
+      "id": "gcp.sa_owner",
+      "instances": 0,
+      "reads": [
+        "request:g000012"
+      ],
+      "status": "not_matched"
+    },
+    {
+      "asset": "cloud:gcp:organizations/123456789012",
+      "complete": false,
+      "id": "gcp.personal_account_member",
+      "instances": 1,
+      "reads": [
+        "request:g000014",
+        "request:g000010",
+        "request:g000011",
+        "request:g000012",
+        "request:g000013"
+      ],
+      "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy",
+      "status": "matched"
+    },
+    {
+      "asset": "cloud:gcp:organizations/123456789012",
+      "complete": false,
+      "id": "gcp.public_admin_binding",
+      "instances": 0,
+      "reads": [
+        "request:g000010",
+        "request:g000011",
+        "request:g000013",
+        "request:g000014"
+      ],
+      "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy",
+      "status": "not_matched"
+    },
+    {
+      "asset": "cloud:gcp:organizations/123456789012",
+      "complete": false,
+      "id": "gcp.public_binding",
+      "instances": 1,
+      "reads": [
+        "request:g000010",
+        "request:g000011",
+        "request:g000013",
+        "request:g000014"
+      ],
+      "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy",
+      "status": "matched"
+    },
+    {
+      "asset": "cloud:gcp:organizations/123456789012",
+      "complete": false,
+      "id": "gcp.sa_editor",
+      "instances": 0,
+      "reads": [
+        "request:g000010",
+        "request:g000011",
+        "request:g000013",
+        "request:g000014"
+      ],
+      "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy",
+      "status": "not_matched"
+    },
+    {
+      "asset": "cloud:gcp:organizations/123456789012",
+      "complete": false,
+      "id": "gcp.sa_owner",
+      "instances": 0,
+      "reads": [
+        "request:g000010",
+        "request:g000011",
+        "request:g000013",
+        "request:g000014"
+      ],
+      "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy",
+      "status": "not_matched"
+    },
+    {
+      "asset": "cloud:gcp:organizations/123456789012",
+      "complete": false,
+      "id": "identity.external_admin",
+      "instances": 0,
+      "reads": [
+        "request:g000010",
+        "request:g000011",
+        "request:g000012",
+        "request:g000013",
+        "request:g000014"
+      ],
+      "reason": "unavailable:group_members",
+      "status": "not_assessed"
+    },
+    {
+      "asset": "cloud:gcp:organizations/123456789012",
+      "complete": false,
+      "id": "identity.unattributed_admin",
+      "instances": 0,
+      "reads": [
+        "request:g000010",
+        "request:g000011",
+        "request:g000012",
+        "request:g000013",
+        "request:g000014"
+      ],
+      "reason": "unavailable:group_members",
+      "status": "not_assessed"
+    },
+    {
+      "asset": "cloud:gcp:organizations/123456789012",
+      "complete": false,
+      "id": "identity.unexpected_admin",
+      "instances": 0,
+      "reads": [
+        "request:g000010",
+        "request:g000011",
+        "request:g000012",
+        "request:g000013",
+        "request:g000014"
+      ],
+      "reason": "unavailable:group_members",
+      "status": "not_assessed"
+    }
+  ],
   "assets": [
     {
       "bound_id": null,
       "collector": "gcp",
-      "detail": "GCP inventory read; no GCP rule is built yet.",
+      "detail": "GCP inventory, IAM policies, service accounts and keys read; notes and coverage show any unresolved evidence.",
       "id": "cloud:gcp:organizations/123456789012",
       "kind": "cloud",
       "name": "org",
@@ -47,7 +204,10 @@
   "coverage": [
     {
       "area": "identity",
-      "mark": "not_assessed",
+      "assets_covered": [
+        "cloud:gcp:organizations/123456789012"
+      ],
+      "mark": "partial",
       "not_judged": [
         {
           "id": "identity.sso",
@@ -98,9 +258,89 @@
           "text": "what a departed person did after leaving (audit log not read)"
         }
       ],
+      "population": {
+        "in_scope": 1,
+        "kind": "assets",
+        "read": 1
+      },
+      "principals": [
+        {
+          "identity": "a user credential (application default credentials)",
+          "scopes_source": "unknown"
+        }
+      ],
       "reasons": [
         {
-          "reason": "not_declared"
+          "detail": "GCP administrator roles held by people (Owner and Editor)",
+          "reason": "unavailable:group_members"
+        },
+        {
+          "detail": "GCP administrator roles held by people (Owner and Editor)",
+          "reason": "unavailable:admins_not_declared"
+        },
+        {
+          "detail": "GCP administrator roles held by people (Owner and Editor)",
+          "reason": "unavailable:people_not_declared"
+        },
+        {
+          "detail": "GCP administrator roles held by people (Owner and Editor); GCP personal Google accounts and projects outside an organization",
+          "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy"
+        }
+      ],
+      "sub_items": [
+        {
+          "asset": "cloud:gcp:organizations/123456789012",
+          "mark": "not_assessed",
+          "name": "GCP administrator roles held by people (Owner and Editor)",
+          "reasons": [
+            {
+              "detail": "group cloud-admins@example.com: The members of the group cloud-admins@example.com are not read in this version.",
+              "reason": "unavailable:group_members"
+            },
+            {
+              "detail": "Who is expected to hold Owner or Editor cannot be declared for a cloud root in this version.",
+              "reason": "unavailable:admins_not_declared"
+            },
+            {
+              "detail": "No people entry gives a Workspace address, so whose an Owner or Editor account is cannot be said.",
+              "reason": "unavailable:people_not_declared"
+            },
+            {
+              "detail": "The policy of gcp:folders/7 was not read. 1 project excluded by your exclude entries was not read.",
+              "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy"
+            },
+            {
+              "detail": "Checked: Owner and Editor held by people, groups and domains on the organization and 3 projects, attributed by the Workspace addresses under people. Not checked: the members of groups; who is expected to hold Owner or Editor cannot be declared for a cloud root in this version",
+              "reason": "no_rule"
+            }
+          ],
+          "rules": [
+            "identity.unexpected_admin",
+            "identity.unattributed_admin",
+            "identity.external_admin"
+          ]
+        },
+        {
+          "asset": "cloud:gcp:organizations/123456789012",
+          "judged": [
+            "GCP personal Google accounts and projects outside an organization"
+          ],
+          "mark": "partial",
+          "name": "GCP personal Google accounts and projects outside an organization",
+          "reasons": [
+            {
+              "detail": "The policy of gcp:folders/7 was not read. 1 project excluded by your exclude entries was not read.",
+              "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy"
+            },
+            {
+              "detail": "Checked: personal Google accounts (gmail.com, googlemail.com) holding any role on the organization and 3 projects, and whether the project has an organization",
+              "reason": "no_rule"
+            }
+          ],
+          "rules": [
+            "gcp.personal_account_member",
+            "gcp.project_without_organization"
+          ]
         }
       ]
     },
@@ -133,23 +373,15 @@
     },
     {
       "area": "cloud",
-      "mark": "not_assessed",
+      "assets_covered": [
+        "cloud:gcp:organizations/123456789012",
+        "cloud:gcp:example-prod"
+      ],
+      "mark": "partial",
       "not_judged": [
         {
           "id": "cloud.public_storage",
           "text": "storage buckets and disk snapshots anyone can read"
-        },
-        {
-          "id": "cloud.admin_people",
-          "text": "administrator roles (such as Owner or Editor) held by people"
-        },
-        {
-          "id": "cloud.admin_service_accounts",
-          "text": "administrator roles held by service accounts, including the default ones"
-        },
-        {
-          "id": "cloud.keys",
-          "text": "long-lived keys for service accounts and users, and their age"
         },
         {
           "id": "cloud.databases",
@@ -177,12 +409,105 @@
       ],
       "reasons": [
         {
-          "detail": "org: inventory only; no GCP security control was assessed; prod: inventory only; no GCP security control was assessed",
-          "reason": "no_rule"
+          "detail": "Access granted to anyone on the project, folder or organization; Administrator roles held by service accounts, including the default ones",
+          "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy"
         },
         {
           "detail": "gone",
           "reason": "unavailable:not_in_organization"
+        }
+      ],
+      "sub_items": [
+        {
+          "asset": "cloud:gcp:organizations/123456789012",
+          "judged": [
+            "Access granted to anyone on the project, folder or organization"
+          ],
+          "mark": "partial",
+          "name": "Access granted to anyone on the project, folder or organization",
+          "reasons": [
+            {
+              "detail": "gcp:folders/7",
+              "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy"
+            },
+            {
+              "detail": "Checked: the IAM policies of the organization and 3 projects. Not checked: the policies of single resources (buckets, datasets, disk images, secrets, Cloud Run services and the rest)",
+              "reason": "no_rule"
+            }
+          ],
+          "rules": [
+            "gcp.public_admin_binding",
+            "gcp.public_binding"
+          ]
+        },
+        {
+          "asset": "cloud:gcp:organizations/123456789012",
+          "judged": [
+            "Administrator roles held by service accounts, including the default ones"
+          ],
+          "mark": "partial",
+          "name": "Administrator roles held by service accounts, including the default ones",
+          "reasons": [
+            {
+              "detail": "gcp:folders/7",
+              "reason": "insufficient_permission:resourcemanager.folders.getIamPolicy"
+            },
+            {
+              "detail": "Checked: Owner and Editor granted to service accounts on the organization and 3 projects; Google's own service agents are set aside. Not checked: who can act as a service account (Service Account User, Token Creator), and which VMs run as one",
+              "reason": "no_rule"
+            }
+          ],
+          "rules": [
+            "gcp.sa_owner",
+            "gcp.sa_editor"
+          ]
+        },
+        {
+          "asset": "cloud:gcp:organizations/123456789012",
+          "mark": "not_applicable",
+          "name": "Long-lived service account keys and their age",
+          "reasons": [
+            {
+              "detail": "Checked: each listed service account's user-managed keys. Not checked: when each key was last used, and HMAC keys for Cloud Storage",
+              "reason": "no_rule"
+            }
+          ],
+          "rules": [
+            "gcp.sa_key_user_managed"
+          ]
+        },
+        {
+          "asset": "cloud:gcp:organizations/123456789012",
+          "mark": "not_assessed",
+          "name": "Storage buckets",
+          "reasons": [
+            {
+              "detail": "Buckets are not read in this version",
+              "reason": "no_rule"
+            }
+          ]
+        },
+        {
+          "asset": "cloud:gcp:organizations/123456789012",
+          "mark": "not_assessed",
+          "name": "Databases with a public address or authorized networks open to anyone",
+          "reasons": [
+            {
+              "detail": "Cloud SQL instances are not read in this version",
+              "reason": "no_rule"
+            }
+          ]
+        },
+        {
+          "asset": "cloud:gcp:organizations/123456789012",
+          "mark": "not_assessed",
+          "name": "Network firewall rules open to the whole internet",
+          "reasons": [
+            {
+              "detail": "Firewall rules and instances are not read in this version",
+              "reason": "no_rule"
+            }
+          ]
         }
       ]
     },
@@ -228,7 +553,7 @@
       ],
       "reasons": [
         {
-          "detail": "org: inventory only; no GCP security control was assessed; prod: inventory only; no GCP security control was assessed",
+          "detail": "org: no GCP rule for this area is built in this version; prod: no GCP rule for this area is built in this version",
           "reason": "no_rule"
         },
         {
@@ -426,7 +751,7 @@
       ],
       "reasons": [
         {
-          "detail": "org: inventory only; no GCP security control was assessed; prod: inventory only; no GCP security control was assessed",
+          "detail": "org: no GCP rule for this area is built in this version; prod: no GCP rule for this area is built in this version",
           "reason": "no_rule"
         },
         {
@@ -481,6 +806,18 @@
         "credentials": [
           "GOOGLE_APPLICATION_CREDENTIALS"
         ],
+        "host": "iam.googleapis.com",
+        "operator": "Google Cloud",
+        "requests": 3,
+        "sent": [
+          "gcp:organizations/123456789012"
+        ],
+        "source": "gcp"
+      },
+      {
+        "credentials": [
+          "GOOGLE_APPLICATION_CREDENTIALS"
+        ],
         "host": "oauth2.googleapis.com",
         "operator": "Google",
         "requests": 1,
@@ -516,7 +853,7 @@
       ],
       "plan": "checklist"
     },
-    "name": "GCP inventory review",
+    "name": "GCP review",
     "operator": "Dani",
     "source": {
       "path": "engagement.yaml",
@@ -533,6 +870,10 @@
         "asset": "cloud:gcp:example-gone",
         "code": 2,
         "why": "gone: unavailable:not_in_organization: the organization's whole hierarchy, read with cloud:gcp:organizations/123456789012, does not hold this project"
+      },
+      {
+        "code": 1,
+        "why": "3 open findings at or above their asset's threshold"
       }
     ],
     "thresholds": {
@@ -550,7 +891,190 @@
       }
     }
   },
-  "findings": [],
+  "findings": [
+    {
+      "accept_template": {
+        "accepted_by": "",
+        "accepted_by_candidates": [],
+        "asset": "org",
+        "by_subject": true,
+        "date": "2026-12-08",
+        "expires": "2027-03-08",
+        "id": "gcp.public_binding",
+        "needs_people": true,
+        "reason": "",
+        "subject": "gcp:organizations/123456789012"
+      },
+      "adjustments": [],
+      "area": "cloud",
+      "asset_name": "org",
+      "bound_id": null,
+      "category": "privesc",
+      "evidence": [
+        {
+          "asset": "cloud:gcp:organizations/123456789012",
+          "collected_at": "2026-12-08T12:00:00Z",
+          "excerpt": "On gcp:organizations/123456789012: allAuthenticatedUsers (anyone with any Google account, not only your users) holds roles/viewer (Viewer: see every resource and read most configuration).",
+          "kind": "observed",
+          "observation": "g000010",
+          "principal": "a user credential (application default credentials)",
+          "request": "g000010"
+        }
+      ],
+      "exposure_finding": false,
+      "id": "gcp.public_binding",
+      "impact": "Anyone, or anyone with any Google account, has the access listed below across this whole project, folder or organization, including resources added later, without being invited.",
+      "key": {
+        "asset": "cloud:gcp:organizations/123456789012",
+        "id": "gcp.public_binding",
+        "subject": "gcp:organizations/123456789012"
+      },
+      "not_checked": [],
+      "remediation": {
+        "summary": "Remove `allUsers` and `allAuthenticatedUsers` from this project, folder or organization. To publish something, grant access on that one resource (a bucket, a service) instead. Accept this finding by name only if everything in it, now and later, is meant to be public."
+      },
+      "rule": {
+        "kind": "single_fact",
+        "reads": [
+          "request:g000010"
+        ]
+      },
+      "severity": "high",
+      "severity_base": "high",
+      "status": "open",
+      "subject": {
+        "key": "gcp:organizations/123456789012",
+        "kind": "cloud_level",
+        "label": "gcp:organizations/123456789012"
+      },
+      "title": "A cloud project, folder or organization gives access to anyone",
+      "why_here": [
+        "This is the standard rating: it is about how the records are set up, which nothing you declared changes."
+      ]
+    },
+    {
+      "accept_template": {
+        "accepted_by": "",
+        "accepted_by_candidates": [],
+        "asset": "org",
+        "by_subject": true,
+        "date": "2026-12-08",
+        "expires": "2027-06-06",
+        "id": "gcp.personal_account_member",
+        "needs_people": true,
+        "reason": "",
+        "subject": "intern@gmail.com"
+      },
+      "adjustments": [],
+      "area": "identity",
+      "asset_name": "org",
+      "bound_id": null,
+      "category": "accounts",
+      "evidence": [
+        {
+          "asset": "cloud:gcp:organizations/123456789012",
+          "collected_at": "2026-12-08T12:00:00Z",
+          "excerpt": "intern@gmail.com is a personal Google account and holds roles/viewer on gcp:example-team.",
+          "kind": "observed",
+          "observation": "g000014",
+          "principal": "a user credential (application default credentials)",
+          "request": "g000014"
+        }
+      ],
+      "exposure_finding": false,
+      "id": "gcp.personal_account_member",
+      "impact": "This access does not follow your company's sign-in rules. You cannot require 2-step verification for it, see how it signs in, or remove it by suspending the person's work account when they leave.",
+      "key": {
+        "asset": "cloud:gcp:organizations/123456789012",
+        "id": "gcp.personal_account_member",
+        "subject": "intern@gmail.com"
+      },
+      "not_checked": [],
+      "remediation": {
+        "summary": "Move this person to their company account and remove the personal one. The company cannot enforce 2-step verification on a personal account, cannot suspend it when the person leaves, and cannot recover it."
+      },
+      "rule": {
+        "kind": "single_fact",
+        "reads": [
+          "request:g000014"
+        ]
+      },
+      "severity": "medium",
+      "severity_base": "medium",
+      "status": "open",
+      "subject": {
+        "key": "intern@gmail.com",
+        "kind": "account",
+        "label": "intern@gmail.com"
+      },
+      "title": "A personal Google account has access to a company cloud project",
+      "why_here": [
+        "This is the standard rating: it is about how the records are set up, which nothing you declared changes."
+      ]
+    },
+    {
+      "accept_template": {
+        "accepted_by": "",
+        "accepted_by_candidates": [],
+        "asset": "prod",
+        "by_subject": true,
+        "date": "2026-12-08",
+        "expires": "2027-06-06",
+        "id": "gcp.sa_editor",
+        "needs_people": true,
+        "reason": "",
+        "subject": "gcp:example-prod/members/serviceAccount:app@example-prod.iam.gserviceaccount.com"
+      },
+      "adjustments": [],
+      "area": "cloud",
+      "asset_name": "prod",
+      "bound_id": null,
+      "category": "privesc",
+      "evidence": [
+        {
+          "asset": "cloud:gcp:example-prod",
+          "collected_at": "2026-12-08T12:00:00Z",
+          "excerpt": "The service account app@example-prod.iam.gserviceaccount.com holds roles/editor on gcp:example-prod.",
+          "kind": "observed",
+          "observation": "g000012",
+          "principal": "a user credential (application default credentials)",
+          "request": "g000012"
+        }
+      ],
+      "exposure_finding": false,
+      "id": "gcp.sa_editor",
+      "impact": "Anything that runs as this service account, and anyone holding one of its keys, can create, change and delete almost every resource in the project and read most of its data. A flaw in one application running as it becomes control of the project.",
+      "key": {
+        "asset": "cloud:gcp:example-prod",
+        "id": "gcp.sa_editor",
+        "subject": "gcp:example-prod/members/serviceAccount:app@example-prod.iam.gserviceaccount.com"
+      },
+      "not_checked": [
+        "Whether a VM runs as this account with the cloud-platform scope was not read (the instance list is not read in this version), so the raise for a running workload was not applied."
+      ],
+      "remediation": {
+        "summary": "Remove Editor from this account. Give the workloads that use it their own service account with only the roles they need. Google grants Editor to the default compute account automatically in older projects; new organizations turn that off."
+      },
+      "rule": {
+        "kind": "single_fact",
+        "reads": [
+          "request:g000012"
+        ]
+      },
+      "severity": "medium",
+      "severity_base": "medium",
+      "status": "open",
+      "subject": {
+        "key": "gcp:example-prod/members/serviceAccount:app@example-prod.iam.gserviceaccount.com",
+        "kind": "cloud_member",
+        "label": "app@example-prod.iam.gserviceaccount.com on gcp:example-prod"
+      },
+      "title": "A service account holds Editor",
+      "why_here": [
+        "This is the standard rating: it is about how the records are set up, which nothing you declared changes."
+      ]
+    }
+  ],
   "incomplete": [
     {
       "asset": "cloud:gcp:example-gone",
@@ -566,7 +1090,12 @@
       "source": "cloud:gcp:organizations/123456789012"
     },
     {
-      "detail": "Organization hierarchy read: projects 3; folders 1; excluded by your exclude entries 1. No GCP security control is assessed in this build.",
+      "detail": "Organization hierarchy read: projects 3; folders 1; excluded by your exclude entries 1. Check reads the IAM policies of the organization, its folders and each project, and each project's service accounts and keys.",
+      "kind": "gcp_inventory",
+      "source": "cloud:gcp:organizations/123456789012"
+    },
+    {
+      "detail": "These groups hold Owner or Editor; their members are not read in this version: cloud-admins@example.com (roles/owner on gcp:organizations/123456789012).",
       "kind": "gcp_inventory",
       "source": "cloud:gcp:organizations/123456789012"
     }
@@ -599,8 +1128,8 @@
     "areas": {
       "assessed": 0,
       "not_applicable": 0,
-      "not_assessed": 10,
-      "partial": 0,
+      "not_assessed": 8,
+      "partial": 2,
       "total": 10
     },
     "below": {
@@ -608,13 +1137,86 @@
       "info": 0,
       "low": 0
     },
-    "items": [],
+    "items": [
+      {
+        "assets": [
+          "cloud:gcp:organizations/123456789012"
+        ],
+        "ids": [
+          "gcp.public_binding"
+        ],
+        "keys": [
+          {
+            "asset": "cloud:gcp:organizations/123456789012",
+            "id": "gcp.public_binding",
+            "subject": "gcp:organizations/123456789012"
+          }
+        ],
+        "kind": "finding_id",
+        "person": null,
+        "rank": 1,
+        "rank_basis": [
+          "severity:high",
+          "area:cloud"
+        ],
+        "severity": "high",
+        "title": "A cloud project, folder or organization gives access to anyone"
+      },
+      {
+        "assets": [
+          "cloud:gcp:organizations/123456789012"
+        ],
+        "ids": [
+          "gcp.personal_account_member"
+        ],
+        "keys": [
+          {
+            "asset": "cloud:gcp:organizations/123456789012",
+            "id": "gcp.personal_account_member",
+            "subject": "intern@gmail.com"
+          }
+        ],
+        "kind": "finding_id",
+        "person": null,
+        "rank": 2,
+        "rank_basis": [
+          "severity:medium",
+          "area:identity"
+        ],
+        "severity": "medium",
+        "title": "A personal Google account has access to a company cloud project"
+      },
+      {
+        "assets": [
+          "cloud:gcp:example-prod"
+        ],
+        "ids": [
+          "gcp.sa_editor"
+        ],
+        "keys": [
+          {
+            "asset": "cloud:gcp:example-prod",
+            "id": "gcp.sa_editor",
+            "subject": "gcp:example-prod/members/serviceAccount:app@example-prod.iam.gserviceaccount.com"
+          }
+        ],
+        "kind": "finding_id",
+        "person": null,
+        "rank": 3,
+        "rank_basis": [
+          "severity:medium",
+          "area:cloud"
+        ],
+        "severity": "medium",
+        "title": "A service account holds Editor"
+      }
+    ],
     "matters_most": [],
     "more": 0,
     "rules": {
-      "decided": 0,
-      "selected": 0,
-      "without_evidence": 0
+      "decided": 9,
+      "selected": 12,
+      "without_evidence": 3
     }
   }
 }

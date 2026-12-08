@@ -1,0 +1,189 @@
+package gcp
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/b87/scheck/internal/finding"
+)
+
+// Coverage is the root's coverage plan, one per area its rules feed: every
+// rule id in exactly one group (coverage_plan_test.go), worded here and
+// marked by the engagement report (docs/spec/gcp-collector.md, "Reporting
+// and coverage").
+func (e Evidence) Coverage() []finding.CoveragePlan {
+	empty := finding.CoverageReason{Reason: reasonEvidence, Detail: "No IAM outcome was recorded for this root"}
+	if e.Check == nil {
+		empty.Detail = "Check did not read this root's IAM policies"
+	}
+	read := e.levelsRead()
+	var inherited *finding.CoverageReason
+	if b := e.Binding; b.Organization == "" && (b.Parent == "organization" || b.Parent == "folder") {
+		inherited = &finding.CoverageReason{Reason: reasonInherited,
+			Detail: "Roles and audit settings granted on the folder or organization above " + b.Project + " were not read; someone may hold Owner there"}
+	}
+	var selection *finding.Selection
+	if c := e.Check; c != nil && c.Selection.Read < c.Selection.InScope {
+		s := c.Selection
+		selection = &s
+	}
+	group := func(name string, rules []string, limit string, gap *finding.CoverageReason) finding.CoverageGroup {
+		return finding.CoverageGroup{Name: name, Rules: rules, Always: true, Empty: empty, Limit: limit, Gap: gap, Selection: selection}
+	}
+	keys := group("Long-lived service account keys and their age", []string{IDSAKeyUserManaged},
+		"Checked: each listed service account's user-managed keys. Not checked: when each key was last used, and HMAC keys for Cloud Storage", nil)
+	// A project read whole with no service account has nothing to judge;
+	// one whose list failed carries an abstention (keyJudgments).
+	keys.Always = e.Check == nil
+	incomplete := finding.CoverageReason{Reason: "unavailable:gcp_inventory", Detail: "Not every project of the root was read"}
+	cloud := finding.CoveragePlan{
+		Area:  finding.AreaCloud,
+		Label: "GCP",
+		Groups: []finding.CoverageGroup{
+			group("Access granted to anyone on the project, folder or organization", []string{IDPublicAdminBinding, IDPublicBinding},
+				"Checked: the IAM policies of "+read+". Not checked: the policies of single resources (buckets, datasets, disk images, secrets, Cloud Run services and the rest)", inherited),
+			group("Administrator roles held by service accounts, including the default ones", []string{IDSAOwner, IDSAEditor},
+				"Checked: Owner and Editor granted to service accounts on "+read+"; Google's own service agents are set aside. Not checked: who can act as a service account (Service Account User, Token Creator), and which VMs run as one", inherited),
+			keys,
+		},
+		Incomplete: incomplete,
+		Unread: []finding.CoverageUnread{
+			{Name: "Storage buckets", Detail: "Buckets are not read in this version", Unassessed: "storage buckets", Fixed: "cloud.public_storage"},
+			{Name: "Databases with a public address or authorized networks open to anyone", Detail: "Cloud SQL instances are not read in this version", Unassessed: "databases", Fixed: "cloud.databases"},
+			{Name: "Network firewall rules open to the whole internet", Detail: "Firewall rules and instances are not read in this version", Unassessed: "firewall rules", Fixed: "cloud.firewall"},
+		},
+		Builds: []string{"cloud.admin_people", "cloud.admin_service_accounts", "cloud.keys"},
+	}
+	identity := finding.CoveragePlan{
+		Area:  finding.AreaIdentity,
+		Label: "GCP",
+		Groups: []finding.CoverageGroup{
+			group("GCP administrator roles held by people (Owner and Editor)", []string{finding.IDIdentityUnexpectedAdmin, finding.IDIdentityUnattributedAdmin, finding.IDIdentityExternalAdmin},
+				"Checked: Owner and Editor held by people, groups and domains on "+read+", attributed by the Workspace addresses under people. Not checked: the members of groups; who is expected to hold Owner or Editor cannot be declared for a cloud root in this version", inherited),
+			group("GCP personal Google accounts and projects outside an organization", []string{IDPersonalAccountMember, IDProjectWithoutOrganization},
+				"Checked: personal Google accounts ("+strings.Join(consumerDomains, ", ")+") holding any role on "+read+", and whether the project has an organization", inherited),
+		},
+		Incomplete: incomplete,
+	}
+	return []finding.CoveragePlan{cloud, identity}
+}
+
+// levelsRead words which levels' policies Check read: only those whose
+// read was answered, a refused one never counted.
+func (e Evidence) levelsRead() string {
+	const none = "no project, folder or organization (no policy read was answered)"
+	b, c := e.Binding, e.Check
+	if c == nil {
+		return none
+	}
+	if b.Organization == "" {
+		if len(c.Projects) == 0 || !c.Projects[0].Policy.Read.answered() {
+			return none
+		}
+		return "the project " + b.Project + " (not the folder or organization above it)"
+	}
+	var parts []string
+	if c.Organization != nil && c.Organization.Read.answered() {
+		parts = append(parts, "the organization")
+	}
+	folders, projects := 0, 0
+	for _, f := range c.Folders {
+		if f.Read.answered() {
+			folders++
+		}
+	}
+	for _, p := range c.Projects {
+		if p.Policy.Read.answered() {
+			projects++
+		}
+	}
+	if folders > 0 {
+		parts = append(parts, plural(folders, "folder"))
+	}
+	if projects > 0 {
+		parts = append(parts, plural(projects, "project"))
+	}
+	switch len(parts) {
+	case 0:
+		return none
+	case 1:
+		return parts[0]
+	}
+	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
+}
+
+// PopulationIncomplete says the root's population was not read whole: the
+// organization's walk, or Check's selection, stopped short.
+func (e Evidence) PopulationIncomplete() bool {
+	if !e.Projects.Complete {
+		return true
+	}
+	c := e.Check
+	return c != nil && (c.Cut != "" || c.Selection.Read < c.Selection.InScope)
+}
+
+// OutcomeStatus is the asset's collection result.
+type OutcomeStatus string
+
+const (
+	OutcomeComplete   OutcomeStatus = "complete"
+	OutcomeIncomplete OutcomeStatus = "incomplete"
+)
+
+// Outcome is the asset's collection result as the engagement records it,
+// worded by the collector.
+type Outcome struct {
+	Status OutcomeStatus
+	// Reason is the coverage reason when the root was not read whole.
+	Reason, Detail string
+}
+
+// Outcome says what the reads amount to. A permission a single read lacked
+// is a coverage gap, never the asset's outcome; a cut that ended every
+// later read (the request budget, a rate limit, the quota project, an
+// expired token) leaves the asset incomplete.
+func (e Evidence) Outcome() Outcome {
+	b := e.Binding
+	if !b.Bound() {
+		return Outcome{Status: OutcomeIncomplete, Reason: firstNonEmpty(b.Read.Reason, "failed"), Detail: "The GCP root was not bound; nothing was read."}
+	}
+	if b.Organization == "" && b.State != "ACTIVE" {
+		return Outcome{Status: OutcomeIncomplete, Reason: "unavailable:project_inactive", Detail: "The project is not active, so it was not read."}
+	}
+	if !e.Projects.Complete {
+		return Outcome{Status: OutcomeIncomplete, Reason: firstNonEmpty(e.Cut, "failed"), Detail: "GCP inventory is incomplete; notes show what was read."}
+	}
+	c := e.Check
+	if c == nil {
+		return Outcome{Status: OutcomeComplete, Detail: "GCP inventory read; Check reads the IAM policies, service accounts and keys."}
+	}
+	switch c.Cut {
+	case "":
+		return Outcome{Status: OutcomeComplete, Detail: "GCP inventory, IAM policies, service accounts and keys read; notes and coverage show any unresolved evidence."}
+	case "unavailable:bootstrap_required":
+		return Outcome{Status: OutcomeIncomplete, Reason: "limit_reached", Detail: "The Google Cloud access token expired before every GCP read was made; resume to read the rest."}
+	case "limit_reached":
+		return Outcome{Status: OutcomeIncomplete, Reason: "limit_reached", Detail: fmt.Sprintf("GCP reads stopped at a limit: %d of %d projects read.", c.Selection.Read, c.Selection.InScope)}
+	}
+	return Outcome{Status: OutcomeIncomplete, Reason: c.Cut, Detail: "GCP reads stopped before every project was read; notes show what was read."}
+}
+
+// NotJudged are Plan's not-judged lines for a root (docs/spec/engagement.md,
+// "The not-judged list"): what will not decide for lack of a declaration.
+func NotJudged(e Evidence, asset string, c Context) []string {
+	var out []string
+	if !c.AdminsDeclared {
+		out = append(out, fmt.Sprintf("`identity.unexpected_admin` on `%s` will not be judged: `access.admins` cannot list a cloud root's administrators in this version, so scheck cannot tell an expected Owner or Editor from an unexpected one.", asset))
+	}
+	named := false
+	for _, p := range c.People {
+		named = named || len(p.Addresses) > 0
+	}
+	if !named {
+		out = append(out, fmt.Sprintf("`identity.unattributed_admin` on `%s` will not be judged: no `people` entry gives a Workspace address, so scheck cannot say whose the accounts holding Owner or Editor are.", asset))
+	}
+	if b := e.Binding; b.Organization == "" && (b.Parent == "organization" || b.Parent == "folder") {
+		out = append(out, fmt.Sprintf("Roles granted above `%s` will not be read: its folder's and organization's policies are read only under an organization root, so Owner or Editor granted there is not judged.", asset))
+	}
+	return out
+}

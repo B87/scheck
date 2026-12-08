@@ -34,6 +34,17 @@ const (
 	gcpProjectURL      = "https://cloudresourcemanager.googleapis.com/v3/projects/{project}"
 	gcpOrganizationURL = "https://cloudresourcemanager.googleapis.com/v3/organizations/{organization}"
 
+	// The IAM policy reads, the one reviewed read-only POST class
+	// (GetIAMPolicy), at each level of the hierarchy
+	// (docs/spec/gcp-collector.md, "Boundary").
+	gcpProjectIAMURL      = "https://cloudresourcemanager.googleapis.com/v3/projects/{project}:getIamPolicy"
+	gcpFolderIAMURL       = "https://cloudresourcemanager.googleapis.com/v3/folders/{folder}:getIamPolicy"
+	gcpOrganizationIAMURL = "https://cloudresourcemanager.googleapis.com/v3/organizations/{organization}:getIamPolicy"
+	// gcpAccountsURL lists a project's service accounts, which admit the
+	// key list's email; gcpKeysURL lists one account's user-managed keys.
+	gcpAccountsURL = "https://iam.googleapis.com/v1/projects/{project}/serviceAccounts?pageSize=100&pageToken={page_token}"
+	gcpKeysURL     = "https://iam.googleapis.com/v1/projects/{project}/serviceAccounts/{service_account}/keys?keyTypes=USER_MANAGED"
+
 	gcpWalkProjects = "projects"
 	gcpWalkFolders  = "folders"
 )
@@ -47,6 +58,10 @@ var (
 	gcpConsumerRE  = regexp.MustCompile(`^projects/[0-9]{1,20}$`)
 	gcpPermissionR = regexp.MustCompile(`^[a-z][a-zA-Z0-9]*(\.[a-zA-Z][a-zA-Z0-9]*){2}$`)
 	gcpStateRE     = regexp.MustCompile(`^[A-Z_]{1,40}$`)
+	// gcpServiceAccountRE is a service account's email as Google writes
+	// it: a user-managed account's, the default compute account's and the
+	// App Engine default's alike.
+	gcpServiceAccountRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]{0,120}\.gserviceaccount\.com$`)
 	// gcpLegacyReasonRE is an older-shape reason (Cloud Storage, Compute).
 	gcpLegacyReasonRE = regexp.MustCompile(`^[a-zA-Z]{1,40}$`)
 )
@@ -88,6 +103,9 @@ type gcpSession struct {
 	projects map[string]gcpProject
 	folders  map[string]bool
 	lists    map[string]listState
+	// accounts are the service accounts each project's current list read
+	// returned, by project: only these are admitted to the key list.
+	accounts map[string]map[string]bool
 }
 
 type listState int
@@ -101,7 +119,7 @@ const (
 // unbind forgets the binding and everything the walk admitted.
 func (s *gcpSession) unbind() {
 	s.bound, s.number, s.state = false, "", ""
-	s.projects, s.folders, s.lists = nil, nil, nil
+	s.projects, s.folders, s.lists, s.accounts = nil, nil, nil, nil
 }
 
 // dropAuth forgets authentication and binding together.
@@ -151,20 +169,27 @@ func gcpAsset(asset string) (project, org string, ok bool) {
 }
 
 // gcpResource is a parameter the gate admits from its session rather than
-// from the subject: a hierarchy parent, which only a walk list takes.
+// from the subject: a hierarchy parent, which only a walk list takes; a
+// folder, from the walk; a service account, from its project's list.
 func (c *compiled) gcpResource(name string) bool {
-	return c.Auth == GCPADC && name == "parent" && c.types[name].Type == GCPParent
+	if c.Auth != GCPADC {
+		return false
+	}
+	t := c.types[name].Type
+	return name == "parent" && t == GCPParent || name == "folder" && t == GCPFolder || name == "service_account" && t == GCPServiceAccount
 }
 
 // checkGCPOp holds a GCP op to the shape the binding admits: a GET of a
-// declared Google Cloud host, with typed project, organization and parent
+// declared Google Cloud host, or a getIamPolicy POST of the reviewed class,
+// with typed project, organization, parent, folder and service-account
 // parameters, a project or organization subject, the cursor as its only
-// other parameter, and a list kind the walk reads (docs/spec/gcp-collector.md,
-// "Boundary", "Reads and projections"). Anything reaching provider gcp goes
-// through it.
+// other parameter, and a list the gate knows: a walk of the hierarchy or a
+// project's service accounts or keys (docs/spec/gcp-collector.md,
+// "Boundary", "Reads and projections"). Anything reaching provider gcp
+// goes through it.
 func (c *compiled) checkGCPOp() error {
 	gcpParam := slices.ContainsFunc(c.Params, func(p Param) bool {
-		return p.Type == GCPProject || p.Type == GCPOrganization || p.Type == GCPParent
+		return p.Type == GCPProject || p.Type == GCPOrganization || p.Type == GCPParent || p.Type == GCPFolder || p.Type == GCPServiceAccount
 	})
 	if c.Auth != GCPADC {
 		switch {
@@ -177,7 +202,8 @@ func (c *compiled) checkGCPOp() error {
 		}
 		return nil
 	}
-	if c.Provider != "gcp" || c.Method != GET || c.Class != Read || c.Level != Observe || c.Surface != WorkspaceBaseline ||
+	method := c.Method == GET && c.Post == "" || c.Method == POST && c.Post == GetIAMPolicy
+	if c.Provider != "gcp" || !method || c.Class != Read || c.Level != Observe || c.Surface != WorkspaceBaseline ||
 		c.UserIdentity != nil || c.WorkflowYAML || c.GitHubMetadata || c.PreserveMalformed || c.Signature != nil ||
 		len(c.Accept) != 1 || c.Accept[0] != "application/json" || c.MaxBytes <= 0 || c.MaxBytes > 1<<20 {
 		return errors.New("invalid compiled GCP read")
@@ -195,26 +221,46 @@ func (c *compiled) checkGCPOp() error {
 			want = "organization"
 		case GCPParent:
 			want = "parent"
+		case GCPFolder:
+			want = "folder"
+		case GCPServiceAccount:
+			want = "service_account"
 		case Cursor:
 			want = "page_token"
 		default:
-			return errors.New("a GCP read takes only project, organization, parent and page_token parameters")
+			return errors.New("a GCP read takes only project, organization, parent, folder, service_account and page_token parameters")
 		}
 		if name != want || p.Optional != (p.Type == Cursor) {
-			return errors.New("a GCP read's parameters are project, organization, parent and an optional page_token")
+			return errors.New("a GCP read's parameters are project, organization, parent, folder, service_account and an optional page_token")
 		}
 	}
 	switch c.Subject {
 	case gcpPrefix + "{project}":
-		if c.types["project"].Type != GCPProject || c.types["organization"].Type != 0 || c.types["parent"].Type != 0 {
+		if c.types["project"].Type != GCPProject || c.types["organization"].Type != 0 || c.types["parent"].Type != 0 || c.types["folder"].Type != 0 {
 			return errors.New("a GCP project read names its project and nothing else")
 		}
 	case gcpPrefix + gcpOrgPrefix + "{organization}":
-		if c.types["organization"].Type != GCPOrganization || c.types["project"].Type != 0 {
+		if c.types["organization"].Type != GCPOrganization || c.types["project"].Type != 0 || c.types["service_account"].Type != 0 {
 			return errors.New("a GCP organization read names its organization")
 		}
 	default:
 		return errors.New("a GCP read's subject is its project or its organization")
+	}
+	// A folder is read only by its policy read, and a service account only
+	// by its key list: each admitted from the session, never the subject.
+	if _, folder := c.types["folder"]; folder != (c.URL == gcpFolderIAMURL) {
+		return errors.New("only the folder policy read names a folder")
+	}
+	if _, account := c.types["service_account"]; account != (c.URL == gcpKeysURL) {
+		return errors.New("only the key list names a service account")
+	}
+	if c.Post != "" {
+		// The class's URLs are checked in checkDeclaration; a policy read
+		// is one object, kept to its fields.
+		if c.List != nil || len(u.Query()) != 0 || len(c.Keep) == 0 {
+			return errors.New("a getIamPolicy read is one object with kept fields and no query")
+		}
+		return nil
 	}
 	for key, values := range u.Query() {
 		if len(values) != 1 {
@@ -223,6 +269,8 @@ func (c *compiled) checkGCPOp() error {
 		switch {
 		case key == "parent" && values[0] == "{parent}":
 		case key == "pageToken" && values[0] == "{page_token}":
+		case key == "pageSize" && values[0] == "100" && c.URL == gcpAccountsURL:
+		case key == "keyTypes" && values[0] == "USER_MANAGED" && c.URL == gcpKeysURL:
 		default:
 			return errors.New("unsupported GCP query selector")
 		}
@@ -249,19 +297,42 @@ func (c *compiled) checkGCPOp() error {
 	_, parent := c.types["parent"]
 	_, cursor := c.types["page_token"]
 	if c.List == nil {
-		if parent || cursor {
-			return errors.New("only a GCP list takes a parent or a cursor")
+		if parent || cursor || c.URL == gcpAccountsURL || c.URL == gcpKeysURL {
+			return errors.New("only a GCP list takes a parent or a cursor, and the service account and key reads are lists")
 		}
 		return nil
 	}
 	l := c.List
-	if strings.Contains(l.Items, ".") || l.Items == "$" || l.Next == nil || l.Next.Param != "page_token" || l.Next.Field != "nextPageToken" || l.MaxPages < 1 || l.MaxPages > 10 || l.Envelope != "" {
-		return errors.New("a GCP list pages by pageToken, at most 10 pages, from a top-level item array")
+	if strings.Contains(l.Items, ".") || l.Items == "$" || l.Envelope != "" {
+		return errors.New("a GCP list reads a top-level item array")
+	}
+	if l.UserRef != "" || l.SelfRef != "" || l.Tree != nil || l.Assignment != nil || l.Children != "" || l.Names != "" {
+		return errors.New("a GCP list declares no other structure")
+	}
+	switch c.URL {
+	case gcpKeysURL:
+		// One account's keys, in one response: Google pages it not.
+		if l.Kind != KindOther || l.Items != "keys" || l.Next != nil || !slices.Contains(c.Keep, "name") {
+			return errors.New("the key list is one page of keys, each kept with its name")
+		}
+		return nil
+	case gcpAccountsURL:
+		c.gcpAccounts = true
+		if l.Kind != KindOther || l.Items != "accounts" || !slices.Contains(c.Keep, "email") {
+			return errors.New("the service account list reads accounts, each kept with its email")
+		}
+	}
+	if l.Next == nil || l.Next.Param != "page_token" || l.Next.Field != "nextPageToken" || l.MaxPages < 1 || l.MaxPages > 10 {
+		return errors.New("a GCP list pages by pageToken, at most 10 pages")
+	}
+	if c.gcpAccounts {
+		if parent {
+			return errors.New("the service account list takes no parent")
+		}
+		return nil
 	}
 	if !parent {
-		// Lists of a project's resources arrive with later steps; until
-		// then every GCP list is a walk of the hierarchy.
-		return errors.New("a GCP list in this build is a hierarchy walk, which takes a parent")
+		return errors.New("a GCP list other than a project's service accounts or keys is a hierarchy walk, which takes a parent")
 	}
 	switch l.Kind {
 	case KindProject:
@@ -283,9 +354,6 @@ func (c *compiled) checkGCPOp() error {
 		}
 	default:
 		return errors.New("a GCP walk lists projects or folders")
-	}
-	if l.UserRef != "" || l.SelfRef != "" || l.Tree != nil || l.Assignment != nil || l.Children != "" || l.Names != "" {
-		return errors.New("a GCP walk declares no other structure")
 	}
 	return nil
 }
@@ -424,6 +492,13 @@ func (g *Gate) attachGCP(ctx context.Context, p *pending) *halt {
 		}
 		s.lists[p.op.gcpWalk+"|"+p.b.params["parent"]] = listReading
 	}
+	if p.op.gcpAccounts && p.r.NextOf == "" {
+		// A new read of the list: only what it returns is current.
+		if s.accounts == nil {
+			s.accounts = map[string]map[string]bool{}
+		}
+		s.accounts[p.b.params["project"]] = map[string]bool{}
+	}
 	// No x-goog-user-project header is sent: it is sent only for
 	// assets.<cloud root>.quota_project, which arrives in step 5; the
 	// credential file's quota_project_id is never used
@@ -449,9 +524,18 @@ func (s *gcpSession) admit(p *pending) *halt {
 			return refused("tenant_binding", "the parent was not returned by this organization's walk")
 		}
 	}
+	if folder, named := p.b.params["folder"]; named && (!s.org || !s.folders[folder]) {
+		return refused("tenant_binding", "the folder was not returned by this organization's walk")
+	}
 	project, named := p.b.params["project"]
 	if !named {
 		return nil
+	}
+	// A key list names an account its project's current list returned,
+	// never one a collector or another project supplied
+	// (docs/spec/gcp-collector.md, "Admission of parameters").
+	if account, named := p.b.params["service_account"]; named && !s.accounts[project][account] {
+		return refused("tenant_binding", "the service account was not returned by this project's current service account list")
 	}
 	if !s.org {
 		if project != s.root {
@@ -572,12 +656,23 @@ func (g *Gate) gcpRead(r Request, a admitted, doc any) ([]byte, string, []policy
 }
 
 // gcpWalked records what one walk page kept: each project with its number
-// and state, each active folder, and whether the list ended whole. Items
+// and state, each active folder, and whether the list ended whole; or, for
+// a project's service account list, each account's email. Items
 // that do not name themselves and their parent as asked make the page
 // unrecognized, and the list is not done.
 func (g *Gate) gcpWalked(r Request, a admitted, kept []any, pop *Population) bool {
 	op := a.b.op
 	s := g.gcp[r.Asset]
+	if s != nil && op.gcpAccounts {
+		set := s.accounts[a.b.params["project"]]
+		for _, it := range kept {
+			// A redacted or unfamiliar email admits nothing.
+			if email := scalarAt(it, "email"); gcpServiceAccountRE.MatchString(email) && set != nil {
+				set[email] = true
+			}
+		}
+		return true
+	}
 	if s == nil || op.gcpWalk == "" {
 		return true
 	}
@@ -681,10 +776,15 @@ func readGoogleError(redacted []byte) googleError {
 // names what was refused.
 func gcpPermission(op string) string {
 	if p, ok := map[string]string{
-		"gcp.root_project":      "resourcemanager.projects.get",
-		"gcp.root_organization": "resourcemanager.organizations.get",
-		"gcp.projects":          "resourcemanager.projects.list",
-		"gcp.folders":           "resourcemanager.folders.list",
+		"gcp.root_project":         "resourcemanager.projects.get",
+		"gcp.root_organization":    "resourcemanager.organizations.get",
+		"gcp.projects":             "resourcemanager.projects.list",
+		"gcp.folders":              "resourcemanager.folders.list",
+		"gcp.project_iam":          "resourcemanager.projects.getIamPolicy",
+		"gcp.folder_iam":           "resourcemanager.folders.getIamPolicy",
+		"gcp.organization_iam":     "resourcemanager.organizations.getIamPolicy",
+		"gcp.service_accounts":     "iam.serviceAccounts.list",
+		"gcp.service_account_keys": "iam.serviceAccountKeys.list",
 	}[op]; ok {
 		return p
 	}

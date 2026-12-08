@@ -2,55 +2,140 @@ package report
 
 import (
 	"bytes"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/b87/scheck/internal/collector/gcp"
 	"github.com/b87/scheck/internal/finding"
 )
 
-// GCP step 1 is inventory only: a bound root's cloud, data and logging rows
-// say what was read and that no GCP control was assessed
+// A GCP root as the engagement hands it over after Check and Analyze: the
+// collector's judgments, coverage plans and notes, graded
 // (docs/spec/gcp-collector.md, "Reporting and coverage").
 
 func gcpInput(assets ...AssetInput) Input {
 	at := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-	return Input{Version: "test", Name: "GCP inventory review", Operator: "Dani", Trigger: "routine", Zone: time.UTC, Path: "engagement.yaml", SHA256: strings.Repeat("a", 64), Started: at, Finished: at.Add(time.Minute), Rerun: "scheck run engagement.yaml", LevelsUsed: []string{"observe"},
+	return Input{Version: "test", Name: "GCP review", Operator: "Dani", Trigger: "routine", Zone: time.UTC, Path: "engagement.yaml", SHA256: strings.Repeat("a", 64), Started: at, Finished: at.Add(time.Minute), Rerun: "scheck run engagement.yaml", LevelsUsed: []string{"observe"},
 		Assets: assets,
 		Egress: &EgressInput{Sources: []SourceInput{
 			{Source: "gcp", Operator: "Google Cloud", Host: "cloudresourcemanager.googleapis.com", Requests: 5, Sent: []string{assets[0].ID}, Credentials: []string{"GOOGLE_APPLICATION_CREDENTIALS"}},
+			{Source: "gcp", Operator: "Google Cloud", Host: "iam.googleapis.com", Requests: 3, Sent: []string{assets[0].ID}, Credentials: []string{"GOOGLE_APPLICATION_CREDENTIALS"}},
 			{Source: "google", Operator: "Google", Host: "oauth2.googleapis.com", Requests: 1, Sent: []string{assets[0].ID}, Credentials: []string{"GOOGLE_APPLICATION_CREDENTIALS"}}}}}
 }
 
+var gcpReadAt = time.Date(2026, 12, 8, 12, 0, 30, 0, time.UTC)
+
+func gcpRead(id string) gcp.Read {
+	return gcp.Read{RequestID: id, Decision: "sent", Status: 200, CollectedAt: gcpReadAt, Sent: true}
+}
+
+func gcpPolicy(level, id string, bindings ...gcp.IAMBinding) gcp.PolicyRead {
+	return gcp.PolicyRead{Level: level, Read: gcpRead(id), Bindings: bindings, Whole: true}
+}
+
+func gcpWith(a *AssetInput, e gcp.Evidence, c gcp.Context) {
+	a.Judged = gcp.Judge(e, a.ID, c)
+	a.Coverage = e.Coverage()
+	a.PopulationIncomplete = e.PopulationIncomplete()
+	for _, n := range gcp.Notes(e, a.ID, c) {
+		a.InventoryNotes = append(a.InventoryNotes, Note{Kind: n.Kind, Source: n.Source, Detail: n.Detail})
+	}
+}
+
+// A project root outside any organization: a personal Owner, the default
+// compute account with Editor, a public invoker grant, and a deploy key.
+//
+//go:fix inline
 func gcpProjectRoot(*testing.T) Input {
 	const asset = "cloud:gcp:example-prod"
-	return gcpInput(AssetInput{Name: "prod", ID: asset, Kind: "cloud", Root: true, Status: "collected", Collector: "gcp", Label: "GCP", InventoryRead: true,
-		Detail:           "GCP inventory read; no GCP rule is built yet.",
+	a := AssetInput{Name: "prod", ID: asset, Kind: "cloud", Root: true, Status: "collected", Collector: "gcp", Label: "GCP", InventoryRead: true,
+		Detail:           "GCP inventory, IAM policies, service accounts and keys read; notes and coverage show any unresolved evidence.",
 		NetworkPrincipal: &Principal{Identity: "service account scheck@example-sec.iam.gserviceaccount.com", Scopes: []string{"https://www.googleapis.com/auth/cloud-platform"}, ScopesSource: "provider"},
 		InventoryNotes: []Note{
 			{Kind: "gcp_inventory", Source: asset, Detail: "Read as service account scheck@example-sec.iam.gserviceaccount.com. Google returned the token's scopes as https://www.googleapis.com/auth/cloud-platform; effective permissions were not tested."},
-			{Kind: "gcp_inventory", Source: asset, Detail: "Project bound; no GCP security control is assessed in this build."},
-		}})
+			{Kind: "gcp_inventory", Source: asset, Detail: "Project bound; Check reads its IAM policy, service accounts and keys."},
+		}}
+	const deploy, compute = "deploy@example-prod.iam.gserviceaccount.com", "111-compute@developer.gserviceaccount.com"
+	e := gcp.Evidence{Binding: gcp.Binding{Project: "example-prod", Number: "111", Parent: "none", State: "ACTIVE", Read: gcpRead("g000001")},
+		Projects: gcp.Population[gcp.Project]{Complete: true}, Folders: gcp.Population[gcp.Folder]{Complete: true},
+		Check: &gcp.Checked{Projects: []gcp.ProjectRead{{ID: "example-prod", Number: "111", Parent: "none",
+			Policy: gcpPolicy("gcp:example-prod", "g000002",
+				gcp.IAMBinding{Role: "roles/owner", Members: []string{"user:bob.dev@gmail.com", "user:alice@example.com"}},
+				gcp.IAMBinding{Role: "roles/editor", Members: []string{"serviceAccount:" + compute, "serviceAccount:111@cloudservices.gserviceaccount.com", "deleted:user:old@example.com?uid=123"}},
+				gcp.IAMBinding{Role: "roles/run.invoker", Members: []string{"allUsers"}}),
+			Accounts: gcp.AccountsRead{Complete: true, Reads: []gcp.Read{gcpRead("g000003")}, Items: []gcp.ServiceAccount{{Email: deploy, Disabled: new(false)}, {Email: compute, Disabled: new(false)}}},
+			Keys: []gcp.KeyList{
+				{Email: deploy, Read: gcpRead("g000004"), Whole: true, Keys: []gcp.Key{{ID: "abc123", Type: "USER_MANAGED", Origin: "GOOGLE_PROVIDED", ValidAfter: "2024-03-02T10:00:00Z", ValidBefore: "9999-12-31T23:59:59Z", Disabled: new(false)}}},
+				{Email: compute, Read: gcpRead("g000005"), Whole: true},
+			}}},
+			Selection: finding.Selection{Kind: "projects", Unit: "projects", Read: 1, InScope: 1, Budget: gcp.RequestBudget, Spent: 4}},
+	}
+	gcpWith(&a, e, gcp.Context{People: []gcp.Person{{Handle: "alice", Addresses: []string{"alice@example.com"}, Kind: "employee"}}})
+	return graded(gcpInput(a))
 }
 
+// An organization root: a public grant on the organization, a folder
+// policy refused, a declared project owning its own finding, and a
+// declared project the hierarchy does not hold.
 func gcpOrganizationRoot(*testing.T) Input {
 	const org = "cloud:gcp:organizations/123456789012"
-	return gcpInput(
-		AssetInput{Name: "org", ID: org, Kind: "cloud", Root: true, Status: "collected", Collector: "gcp", Label: "GCP", InventoryRead: true,
-			Detail:           "GCP inventory read; no GCP rule is built yet.",
-			NetworkPrincipal: &Principal{Identity: "a user credential (application default credentials)", ScopesSource: "unknown"},
-			InventoryNotes: []Note{
-				{Kind: "gcp_inventory", Source: org, Detail: "Read as a user credential (application default credentials). Returned credential permissions are unknown; effective permissions were not tested."},
-				{Kind: "gcp_inventory", Source: org, Detail: "Organization hierarchy read: projects 3; folders 1; excluded by your exclude entries 1. No GCP security control is assessed in this build."},
-			}},
+	a := AssetInput{Name: "org", ID: org, Kind: "cloud", Root: true, Status: "collected", Collector: "gcp", Label: "GCP", InventoryRead: true,
+		Detail:           "GCP inventory, IAM policies, service accounts and keys read; notes and coverage show any unresolved evidence.",
+		NetworkPrincipal: &Principal{Identity: "a user credential (application default credentials)", ScopesSource: "unknown"},
+		InventoryNotes: []Note{
+			{Kind: "gcp_inventory", Source: org, Detail: "Read as a user credential (application default credentials). Returned credential permissions are unknown; effective permissions were not tested."},
+			{Kind: "gcp_inventory", Source: org, Detail: "Organization hierarchy read: projects 3; folders 1; excluded by your exclude entries 1. Check reads the IAM policies of the organization, its folders and each project, and each project's service accounts and keys."},
+		}}
+	e := gcpOrgEvidence()
+	gcpWith(&a, e, gcp.Context{Declared: map[string]string{"example-prod": "cloud:gcp:example-prod"}})
+	return graded(gcpInput(a,
 		AssetInput{Name: "prod", ID: "cloud:gcp:example-prod", Kind: "cloud", Status: "collected", Collector: "gcp", Label: "GCP", InventoryRead: true, ReadWith: org, Detail: "read with " + org},
 		AssetInput{Name: "gone", ID: "cloud:gcp:example-gone", Kind: "cloud", Status: "not_collected", Reason: "unavailable:not_in_organization", Collector: "gcp", Label: "GCP", ReadWith: org,
 			Detail: "the organization's whole hierarchy, read with " + org + ", does not hold this project"},
-	)
+	))
+}
+
+// gcpOrgEvidence is the organization root's evidence after Check.
+func gcpOrgEvidence() gcp.Evidence {
+	project := func(id, n string, policy gcp.PolicyRead) gcp.ProjectRead {
+		return gcp.ProjectRead{ID: id, Number: n, Parent: "organization", Policy: policy, Accounts: gcp.AccountsRead{Complete: true, Items: []gcp.ServiceAccount{}, Reads: []gcp.Read{gcpRead("g1" + n)}}}
+	}
+	folder := gcp.PolicyRead{Level: "gcp:folders/7", Read: gcp.Read{RequestID: "g000011", Decision: "sent", Status: 403, Reason: "insufficient_permission:resourcemanager.folders.getIamPolicy", Sent: true}}
+	return gcp.Evidence{Binding: gcp.Binding{Organization: "123456789012", State: "ACTIVE", Read: gcpRead("g000001")},
+		Projects: gcp.Population[gcp.Project]{Complete: true, Items: []gcp.Project{{ID: "example-prod", Number: "1", Parent: "organizations/123456789012", State: "ACTIVE"},
+			{ID: "example-dev", Number: "3", Parent: "organizations/123456789012", State: "ACTIVE"}, {ID: "example-team", Number: "4", Parent: "folders/7", State: "ACTIVE"}}},
+		Folders:  gcp.Population[gcp.Folder]{Complete: true, Items: []gcp.Folder{{ID: "7", Parent: "organizations/123456789012", State: "ACTIVE"}}},
+		Excluded: 1,
+		Check: &gcp.Checked{
+			Organization: func() *gcp.PolicyRead {
+				p := gcpPolicy("gcp:organizations/123456789012", "g000010", gcp.IAMBinding{Role: "roles/viewer", Members: []string{"allAuthenticatedUsers"}},
+					gcp.IAMBinding{Role: "roles/owner", Members: []string{"group:cloud-admins@example.com"}})
+				return &p
+			}(),
+			Folders: []gcp.PolicyRead{folder},
+			Projects: []gcp.ProjectRead{
+				project("example-prod", "1", gcpPolicy("gcp:example-prod", "g000012", gcp.IAMBinding{Role: "roles/editor", Members: []string{"serviceAccount:app@example-prod.iam.gserviceaccount.com"}})),
+				project("example-dev", "3", gcpPolicy("gcp:example-dev", "g000013")),
+				project("example-team", "4", gcpPolicy("gcp:example-team", "g000014", gcp.IAMBinding{Role: "roles/viewer", Members: []string{"user:intern@gmail.com"}})),
+			},
+			Selection: finding.Selection{Kind: "projects", Unit: "projects", Read: 3, InScope: 3, Budget: gcp.RequestBudget, Spent: 14}},
+	}
+}
+
+// gcpInventoryOnly is a bound root whose Check never ran: the cloud, data
+// and logging rows say no GCP control was assessed.
+func gcpInventoryOnly(t *testing.T) Input {
+	in := gcpProjectRoot(t)
+	a := &in.Assets[0]
+	a.Judged, a.Coverage, a.InventoryNotes = nil, nil, a.InventoryNotes[:2]
+	return in
 }
 
 func TestGCPInventoryClaimsNoControl(t *testing.T) {
-	for _, mk := range []func(*testing.T) Input{gcpProjectRoot, gcpOrganizationRoot} {
+	for _, mk := range []func(*testing.T) Input{gcpInventoryOnly} {
 		r := build(mk(t))
 		if len(r.Findings) != 0 {
 			t.Fatal(r.Findings)
@@ -95,6 +180,7 @@ func TestGCPShortfallWording(t *testing.T) {
 			in.Assets = in.Assets[:1]
 			a := &in.Assets[0]
 			a.Status, a.Reason, a.InventoryRead, a.Detail = tc.status, tc.reason, tc.read, "GCP inventory is incomplete; notes show what was read."
+			a.Judged, a.Coverage, a.InventoryNotes = nil, nil, a.InventoryNotes[:2]
 			r := build(in)
 			validate(t, schema(t), r)
 			var b bytes.Buffer
@@ -114,5 +200,105 @@ func TestGCPShortfallWording(t *testing.T) {
 				t.Fatal(text)
 			}
 		})
+	}
+}
+
+// The IAM rules' findings, coverage and notes through the report: a
+// declared project under an organization owns its finding, groups and
+// refused levels leave their sub-items partial, and the rows that no GCP
+// rule feeds say so without claiming the root was inventory only.
+func TestGCPJudgmentsReachTheReport(t *testing.T) {
+	r := build(gcpProjectRoot(t))
+	validate(t, schema(t), r)
+	got := map[string]string{}
+	for _, f := range r.Findings {
+		got[f.ID+" "+*f.Key.Subject] = f.Severity
+	}
+	want := map[string]string{
+		"gcp.project_without_organization gcp:example-prod":                                                    "high",
+		"gcp.public_binding gcp:example-prod":                                                                  "high",
+		"gcp.sa_editor gcp:example-prod/members/serviceAccount:111-compute@developer.gserviceaccount.com":      "medium",
+		"gcp.sa_key_user_managed gcp:example-prod/serviceAccounts/deploy@example-prod.iam.gserviceaccount.com": "medium",
+		"identity.unattributed_admin bob.dev@gmail.com":                                                        "high",
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) || r.Exit.Code != 1 {
+		t.Fatalf("%v exit %d", got, r.Exit.Code)
+	}
+	cloud := row(t, r, string(finding.AreaCloud))
+	if cloud.Mark != "partial" || slices.ContainsFunc(cloud.NotJudged, func(i FixedItem) bool { return i.ID == "cloud.admin_service_accounts" || i.ID == "cloud.keys" }) {
+		t.Fatalf("%+v", cloud)
+	}
+	for _, area := range []finding.Area{finding.AreaData, finding.AreaLogging} {
+		if rw := row(t, r, string(area)); rw.Mark != "not_assessed" || !strings.Contains(rw.Reasons[0].Detail, "no GCP rule for this area is built") {
+			t.Fatalf("%s: %+v", area, rw)
+		}
+	}
+	org := build(gcpOrganizationRoot(t))
+	validate(t, schema(t), org)
+	owners := map[string]string{}
+	for _, f := range org.Findings {
+		owners[f.ID] = f.Key.Asset
+	}
+	if owners["gcp.sa_editor"] != "cloud:gcp:example-prod" || owners["gcp.public_binding"] != "cloud:gcp:organizations/123456789012" || owners["gcp.personal_account_member"] != "cloud:gcp:organizations/123456789012" {
+		t.Fatal(owners)
+	}
+	if _, ok := org.Exit.Thresholds["cloud:gcp:example-prod"]; !ok {
+		t.Fatal(org.Exit.Thresholds)
+	}
+	identity := row(t, org, string(finding.AreaIdentity))
+	var text bytes.Buffer
+	if err := WriteText(&text, org, Options{Verbose: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if identity.Mark != "partial" || !strings.Contains(text.String(), "role is held by a group") {
+		t.Fatalf("%+v\n%s", identity, text.String())
+	}
+	// A personal account fired, but the folder's policy was refused: the
+	// group is never "assessed" over a level not read.
+	for _, si := range identity.SubItems {
+		if si.Asset == "cloud:gcp:organizations/123456789012" && si.Mark == "assessed" {
+			t.Fatalf("%s assessed over a refused folder policy: %+v", si.Name, si)
+		}
+	}
+}
+
+// A budget cut: Check read one project of three. Every group carries the
+// selection, nothing over the root is disproved, and the asset is
+// incomplete.
+func TestGCPBudgetCutReachesTheReport(t *testing.T) {
+	in := gcpOrganizationRoot(t)
+	a := &in.Assets[0]
+	e := gcpOrgEvidence()
+	e.Check.Projects = e.Check.Projects[:1]
+	e.Check.Cut = "limit_reached"
+	e.Check.Selection = finding.Selection{Kind: "projects", Unit: "projects", Read: 1, InScope: 3, Budget: gcp.RequestBudget, Spent: gcp.RequestBudget,
+		Tiers: []finding.SelectionTier{{Basis: "declared assets", Source: "assets", Count: 1}}, Fallback: "the rest, by project id"}
+	a.Status, a.Reason, a.Detail = "incomplete", e.Outcome().Reason, e.Outcome().Detail
+	a.Judged, a.Coverage, a.InventoryNotes = nil, nil, a.InventoryNotes[:2]
+	gcpWith(a, e, gcp.Context{Declared: map[string]string{"example-prod": "cloud:gcp:example-prod"}})
+	in = graded(in)
+	r := build(in)
+	validate(t, schema(t), r)
+	for _, j := range a.Judged {
+		if j.Verdict == "disproved" && j.Subject.Key == "" {
+			t.Fatalf("%s disproved over a cut population", j.ID)
+		}
+	}
+	cloud := row(t, r, string(finding.AreaCloud))
+	cut := 0
+	for _, si := range cloud.SubItems {
+		if si.Population != nil && si.Population.Selection != nil {
+			cut++
+			if si.Mark == "assessed" || si.Population.Read != 1 || si.Population.InScope != 3 {
+				t.Fatalf("%+v", si)
+			}
+		}
+	}
+	var text bytes.Buffer
+	if err := WriteText(&text, r, Options{Verbose: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if cut != 3 || r.Exit.Code != 2 || !strings.Contains(text.String(), "1 of 3 projects") {
+		t.Fatalf("%d cut sub-items, exit %d\n%s", cut, r.Exit.Code, text.String())
 	}
 }

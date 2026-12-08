@@ -441,6 +441,13 @@ func (s *sending) roundTrip(ctx context.Context) (Result, *retry) {
 	if s.r.exchange != nil {
 		payload = strings.NewReader(s.r.exchange.form.Encode())
 	}
+	// A reviewed read-only POST sends its class's literal body, built for
+	// each attempt from the registry, never from a caller or a response
+	// (docs/spec/scope.md, "Methods and credentials").
+	post, readOnlyPost := postClasses[a.b.op.Post]
+	if readOnlyPost && a.b.op.Method == POST {
+		payload = strings.NewReader(post.body)
+	}
 	req, err := http.NewRequestWithContext(ctx, string(a.b.op.Method), a.b.url.String(), payload)
 	if err != nil {
 		return s.failed(err, true, nil)
@@ -454,6 +461,8 @@ func (s *sending) roundTrip(ctx context.Context) (Result, *retry) {
 	}
 	if s.r.exchange != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	} else if readOnlyPost && a.b.op.Method == POST {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	if a.cred != nil && a.cred.header != "" {
 		req.Header.Set(a.cred.header, a.cred.value)

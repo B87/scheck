@@ -856,6 +856,7 @@ func (r *run) plan(context.Context) (any, error) {
 	}
 	doc.GitHub = r.planGitHub()
 	doc.Workspace = r.planWorkspace()
+	doc.GCP = r.planGCP()
 	doc.Probes, doc.ProbesUnevidenced = r.planProbes()
 	r.probePlan = doc.Probes
 	doc.NotJudged = r.notJudged()
@@ -868,9 +869,12 @@ func (r *run) plan(context.Context) (any, error) {
 // follow-up table's reads.
 func (r *run) check(ctx context.Context) (any, error) {
 	doc := &CheckDoc{Header: r.header("check"), FollowUps: []FollowUp{}, Assets: []CheckAsset{}}
-	// Workspace first: its session's token lives about an hour from
-	// Recon's bootstrap, and GitHub's budgeted reads can take long.
+	// Workspace and GCP first: their sessions' tokens live about an hour
+	// from Recon's bootstrap, and GitHub's budgeted reads can take long.
 	if err := r.checkWorkspace(ctx, doc); err != nil {
+		return nil, err
+	}
+	if err := r.checkGCP(ctx, doc); err != nil {
 		return nil, err
 	}
 	if err := r.checkGitHub(ctx, doc); err != nil {
@@ -1128,7 +1132,7 @@ func (r *run) reportInput(evidence map[string]string, judged map[string][]findin
 			r.workspaceReportInput(ra, judged[ra.ID], &ai)
 		}
 		if ra.GCP != nil {
-			r.gcpReportInput(ra, &ai)
+			r.gcpReportInput(ra, judged[ra.ID], &ai)
 		}
 		if ra.Kind == KindCloud && ra.GCP == nil && strings.HasPrefix(ra.Root, "cloud:gcp:organizations/") {
 			// A declared project read with its organization's walk.

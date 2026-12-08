@@ -25,6 +25,10 @@ type CoveragePlan struct {
 	Unread []CoverageUnread
 	// RowAlso ends the row's reason: what else nothing assessed.
 	RowAlso string
+	// Builds are the ids of the area's fixed not-judged items the plan's
+	// groups judge: the row leaves them off its list when every asset
+	// feeding it judges them.
+	Builds []string
 }
 
 // OnPlan says some group of the plan is read: not every one is not on plan.
