@@ -541,8 +541,12 @@ func (j *judging) secrets(p Page) {
 	counts := map[string]int{}
 	if reason == "" {
 		for _, hit := range p.Redactions {
-			if slices.Contains(secretDetectors, hit.Rule) {
-				counts[hit.Rule]++
+			// Kind, not Rule: a token inside a quoted kv-secret or
+			// json-secret value is marked by the generic rule, and policy
+			// records the detector it hid (docs/spec/web-collector.md,
+			// "Headers and cookies").
+			if slices.Contains(secretDetectors, hit.Kind()) {
+				counts[hit.Kind()]++
 			}
 		}
 	}

@@ -1043,8 +1043,21 @@ non-exposure findings. Acceptances must name the exact location.
 
 | Finding | Base | Fires | Disproves | Abstains |
 |---|---|---|---|---|
-| `github.history_credential` | high | A compiled existing secret-redactor pattern or exact nonempty run credential matches a read blob, even in a partial scan | Complete supported traversal with fresh matching refs finds no recognized pattern | Missing or mismatched mirror, unsupported/corrupt data, mutation, API gap, cap or other incomplete evidence |
+| `github.history_credential` | high | A compiled existing secret-redactor pattern or exact nonempty run credential matches a read blob, even in a partial scan, unless policy classifies the match as public by design (a Supabase anon key) | Complete supported traversal with fresh matching refs finds no recognized pattern, or only public-by-design keys, which the disproval counts | Missing or mismatched mirror, unsupported/corrupt data, mutation, API gap, cap or other incomplete evidence |
 | `github.remote_credential` | medium | Structurally credential-bearing origin userinfo, or a compiled credential pattern in origin | Completely parsed supported matching origin contains no recognized credential | Missing, ambiguous, mismatched or unsupported origin |
+
+A Supabase project's legacy anon key is published to every browser that loads the
+app, and a Lovable or Bolt project synced to GitHub commits it, so a match policy
+classifies as `supabase-anon` is kept in the evidence but never filed
+(`internal/policy/classify.go`; `docs/spec/scope.md`, "Responses"). The class is
+exact: an HS256 JWT whose payload holds only issuer `supabase`, role `anon`, a
+20-letter project ref, `iat` and `exp`, each once and without escapes, and whose span
+covered no other detector's match; anything else, unparsed included, is filed as
+before, and a `service_role` key fires. Inside a quoted `kv-secret` or `json-secret` value the
+class holds only when the key is the whole value. A Google `AIza` key is still filed,
+Firebase web config included: since February 2026 an unrestricted Google API key can
+reach the Gemini API of a project that enabled it, so the shape alone does not show
+it is harmless (`docs/web-agent-support-plan.md`, W2a and W2b).
 
 History's key is
 `history:<commit>:<encoded-case-sensitive-path>:<line>:<detector>`; origin's key is

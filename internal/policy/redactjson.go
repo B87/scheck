@@ -49,7 +49,11 @@ func (r *Redactor) RedactJSON(b []byte) ([]byte, []Hit, error) {
 		if len(h) == 1 && h[0].Bytes == len(text) {
 			return Marker(h[0].Rule, h[0].Bytes), h
 		}
-		return Marker("json-secret", len(text)), []Hit{{"json-secret", len(text)}}
+		classes := make([]string, len(h))
+		for i := range h {
+			classes[i] = h[i].Kind()
+		}
+		return Marker("json-secret", len(text)), []Hit{{"json-secret", len(text), pickClass(classes, false)}}
 	}
 	for i := 0; i < len(b); {
 		c := b[i]

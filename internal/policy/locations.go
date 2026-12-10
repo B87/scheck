@@ -13,6 +13,8 @@ type SecretLocation struct {
 	Marker string
 	Line   int
 	Bytes  int
+	// Class is the Hit's class (classify.go): never matched bytes.
+	Class string
 }
 
 // SecretLocations uses only compiled redactions and the session credential.
@@ -22,11 +24,7 @@ func SecretLocations(b []byte, credential string) ([]SecretLocation, bool) {
 	if credential != "" {
 		rules = append([]redactRule{{name: "credential", re: regexp.MustCompile(regexp.QuoteMeta(credential))}}, rules...)
 	}
-	type match struct {
-		start, end, order int
-		rule              string
-	}
-	var matches []match
+	var spans []span
 	complete := true
 	for order, r := range rules {
 		raw := r.re.FindAllSubmatchIndex(b, 10001)
@@ -41,30 +39,18 @@ func SecretLocations(b []byte, credential string) ([]SecretLocation, bool) {
 			if r.skipKey != nil && m[2*r.keyGroup] >= 0 && r.skipKey.Match(b[m[2*r.keyGroup]:m[2*r.keyGroup+1]]) {
 				continue
 			}
-			matches = append(matches, match{start, end, order, r.name})
+			spans = append(spans, span{start, end, order, r.name})
 		}
 	}
-
-	slices.SortFunc(matches, func(a, b match) int {
-		if a.start != b.start {
-			return a.start - b.start
-		}
-		return a.order - b.order
-	})
 	out := []SecretLocation{}
-	last := 0
 	line, previousStart := 1, 0
-	for _, m := range matches {
-		if m.start < last {
-			continue
-		}
+	for _, m := range resolve(b, spans) {
 		line += bytes.Count(b[previousStart:m.start], []byte{'\n'})
 		previousStart = m.start
-		out = append(out, SecretLocation{m.rule, Marker(m.rule, m.end-m.start), line, m.end - m.start})
+		out = append(out, SecretLocation{m.rule, Marker(m.rule, m.end-m.start), line, m.end - m.start, m.class})
 		if len(out) >= 10001 {
 			break
 		}
-		last = m.end
 	}
 	return out, complete
 }
