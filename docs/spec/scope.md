@@ -1190,6 +1190,17 @@ A response goes through these steps in order, and nothing is stored before the l
   `rk_live_`), npm (`npm_`) and Slack webhook URLs (the path after the kind; the
   host stays, since a webhook's existence is evidence). The engagement file's
   credential detector refuses the same shapes;
+- a class beside each redaction's rule (W2a, `internal/policy/classify.go`), which never
+  changes the marker, the rule name or what is hidden. Where spans overlap the
+  earliest start wins, so a quoted `kv-secret` value hides a token that starts one
+  byte later; the hit then records that token's detector as its class, and the first
+  one that is not public by design when the span holds several. A JWT whose payload
+  is exactly a Supabase anon key (header `alg` HS256 with a SHA-256-length signature;
+  only the claims `iss` `supabase`, `role` `anon`, a project ref, `iat` and `exp`,
+  each once and written without escapes) is classed `supabase-anon`, public by design,
+  unless its span also covered another detector's match; the payload is decoded inside
+  policy, at most 4 KiB, never kept, and its signature never checked. Collectors read
+  the class, never the bytes;
 - a property test that redacted JSON still parses and keeps its keys and array
   lengths, over generated documents with secrets in members, URLs and prose, split
   across strings and behind escapes.

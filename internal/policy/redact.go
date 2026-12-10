@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"regexp"
-	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -13,6 +12,20 @@ import (
 type Hit struct {
 	Rule  string
 	Bytes int
+	// Class refines Rule and never changes the marker: the specific
+	// detector whose match a generic span (kv-secret, json-secret, bearer)
+	// hid, or a public-by-design key class such as supabase-anon
+	// (classify.go). Empty when Rule says all that is known.
+	Class string `json:",omitempty"`
+}
+
+// Kind is the most specific name known for the redacted value: its class,
+// else its rule.
+func (h Hit) Kind() string {
+	if h.Class != "" {
+		return h.Class
+	}
+	return h.Rule
 }
 
 // redactRule replaces submatch `group` of every match of `re` with a marker.
@@ -174,10 +187,6 @@ func (r *Redactor) Redact(b []byte) ([]byte, []Hit) {
 // that start before it. A secret that starts before upTo and ends after it
 // is still hidden by its marker.
 func (r *Redactor) redactUpTo(b []byte, upTo int) ([]byte, []Hit) {
-	type span struct {
-		start, end, order int
-		rule              string
-	}
 	var spans []span
 	for order, rule := range r.rules {
 		for _, loc := range rule.re.FindAllSubmatchIndex(b, -1) {
@@ -198,25 +207,16 @@ func (r *Redactor) redactUpTo(b []byte, upTo int) ([]byte, []Hit) {
 	if len(spans) == 0 {
 		return b[:upTo], nil
 	}
-	sort.Slice(spans, func(i, j int) bool {
-		if spans[i].start != spans[j].start {
-			return spans[i].start < spans[j].start
-		}
-		return spans[i].order < spans[j].order
-	})
 	out := make([]byte, 0, len(b))
 	var hits []Hit
 	last := 0
-	for _, sp := range spans {
-		if sp.start < last {
-			continue // overlaps a span already redacted
-		}
+	for _, sp := range resolve(b, spans) {
 		if sp.start >= upTo {
 			break
 		}
 		out = append(out, b[last:sp.start]...)
 		out = append(out, Marker(sp.rule, sp.end-sp.start)...)
-		hits = append(hits, Hit{sp.rule, sp.end - sp.start})
+		hits = append(hits, Hit{sp.rule, sp.end - sp.start, sp.class})
 		last = sp.end
 	}
 	if last < upTo {

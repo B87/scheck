@@ -40,6 +40,9 @@ type HistoryLocation struct {
 	Line     int    `json:"line"`
 	Detector string `json:"detector"`
 	Marker   string `json:"marker"`
+	// Class is policy's class of the value (policy.Hit.Class): the specific
+	// detector inside a generic span, or a public-by-design key class.
+	Class string `json:"class,omitempty"`
 }
 type RepositoryHistory struct {
 	Asset          string                  `json:"asset"`
@@ -484,7 +487,7 @@ func (s *mirrorScan) visitBlob(id, commit, name string) error {
 		if _, err = s.reserve(int64(len(name) + len(hit.Marker) + len(hit.Rule) + 512)); err != nil {
 			return err
 		}
-		s.result.Locations = append(s.result.Locations, HistoryLocation{commit, name, hit.Line, hit.Rule, hit.Marker})
+		s.result.Locations = append(s.result.Locations, HistoryLocation{commit, name, hit.Line, hit.Rule, hit.Marker, hit.Class})
 		s.result.Redactions = append(s.result.Redactions, policy.Hit{Rule: hit.Rule, Bytes: hit.Bytes})
 	}
 	if !detectorComplete {
@@ -525,11 +528,23 @@ func JudgeHistory(e Evidence) []Judgment {
 		}
 		settle(&remote, len(markers) > 0, r.RemoteKnown, remoteExcerpt)
 		out = append(out, remote)
+		filed, published := 0, 0
 		for _, loc := range r.Locations {
+			// A key its provider publishes to every browser by design is not
+			// a credential in history (docs/spec/github-collector.md,
+			// "Rules and subjects").
+			if policy.PublicByDesign(loc.Class) {
+				published++
+				continue
+			}
+			filed++
 			key := fmt.Sprintf("history:%s:%s:%d:%s", loc.Commit, url.PathEscape(loc.Path), loc.Line, loc.Detector)
 			j := base(finding.IDGitHubHistoryCredential, &Subject{Kind: "secret_location", Key: key, Label: fmt.Sprintf("%s:%d at %s", loc.Path, loc.Line, loc.Commit)})
 			settle(&j, true, true, fmt.Sprintf("%s:%d at commit %s: %s", loc.Path, loc.Line, loc.Commit, loc.Marker))
 			j.Details = map[string]any{"commit": loc.Commit, "path": loc.Path, "line": loc.Line, "detector": loc.Detector, "marker": loc.Marker}
+			if loc.Class != "" {
+				j.Details["class"] = loc.Class
+			}
 			if usableRead(r.RepositoryRead) && r.Visibility != nil && *r.Visibility == "public" {
 				j.Attributes = []finding.Attribute{{Name: "public_repository", Ref: finding.Ref{Observation: r.RepositoryRead.RequestID, Excerpt: "Observed repository visibility: public"}}}
 				j.Details["repository_read"] = r.RepositoryRead.RequestID
@@ -538,9 +553,13 @@ func JudgeHistory(e Evidence) []Judgment {
 			}
 			out = append(out, j)
 		}
-		if len(r.Locations) == 0 || !r.Complete {
+		if filed == 0 || !r.Complete {
 			j := base(finding.IDGitHubHistoryCredential, nil)
 			settle(&j, false, r.Complete, "No recognized credential pattern found in the supported mirror history read")
+			if published > 0 {
+				j.Excerpt = fmt.Sprintf("No recognized credential pattern found in the supported mirror history read; %d location(s) held a Supabase anon key, which is published to browsers by design and is not filed", published)
+				j.Details = map[string]any{"public_keys": published}
+			}
 			if !r.Complete {
 				j.Excerpt = "Mirror history remains partially read or unavailable; no absence claim."
 				j.NotChecked = append(j.NotChecked, "Mirror gaps: "+HistoryGapText(r.Gaps))
