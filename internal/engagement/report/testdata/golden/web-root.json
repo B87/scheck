@@ -206,7 +206,94 @@
       "oldest_collected_at": null,
       "root": true,
       "status": "collected",
-      "trace": []
+      "trace": [
+        {
+          "at": "2026-10-09T12:00:00Z",
+          "decision": "sent",
+          "request": "http1"
+        },
+        {
+          "at": "2026-10-09T12:00:00Z",
+          "decision": "sent",
+          "request": "page1"
+        },
+        {
+          "at": "2026-10-09T12:00:00Z",
+          "decision": "sent",
+          "request": "admin1"
+        },
+        {
+          "at": "2026-10-09T12:00:00Z",
+          "decision": "unavailable:timeout",
+          "request": "robots1"
+        }
+      ],
+      "web": {
+        "not_assessed": [
+          "javascript_not_executed",
+          "external_scripts_not_read",
+          "authenticated_flow_not_tested",
+          "authorization_not_assessed"
+        ],
+        "sites": [
+          {
+            "declared": true,
+            "first_party": true,
+            "name": "example.com",
+            "observations": [
+              {
+                "authentication_challenge": "not_observed",
+                "authorization_assessment": "not_assessed",
+                "collected_at": "2026-10-09T12:00:00Z",
+                "reachability": "responded",
+                "redactions": [],
+                "request": "http1",
+                "status": 200,
+                "truncated": false,
+                "url": "http://example.com/"
+              },
+              {
+                "authentication_challenge": "not_observed",
+                "authorization_assessment": "not_assessed",
+                "collected_at": "2026-10-09T12:00:00Z",
+                "reachability": "responded",
+                "redactions": [
+                  {
+                    "count": 1,
+                    "kind": "github-token"
+                  }
+                ],
+                "request": "page1",
+                "status": 200,
+                "truncated": false,
+                "url": "https://example.com/"
+              },
+              {
+                "authentication_challenge": "login_redirect",
+                "authorization_assessment": "not_assessed",
+                "collected_at": "2026-10-09T12:00:00Z",
+                "reachability": "responded",
+                "redactions": [],
+                "redirect_of": "page1",
+                "request": "admin1",
+                "status": 302,
+                "truncated": false,
+                "url": "https://example.com/admin"
+              },
+              {
+                "authentication_challenge": "not_applicable",
+                "authorization_assessment": "not_assessed",
+                "reachability": "failed",
+                "reason": "unavailable:timeout",
+                "redactions": [],
+                "request": "robots1",
+                "truncated": false,
+                "url": "https://example.com/robots.txt"
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "coverage": [
@@ -1563,7 +1650,7 @@
     "started": "2026-10-07T07:12:03Z"
   },
   "scheck_version": "test",
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "summary": {
     "areas": {
       "assessed": 0,

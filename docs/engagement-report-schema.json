@@ -446,7 +446,8 @@
               },
               "oneOf": [{ "required": ["check"] }, { "required": ["request"] }]
             }
-          }
+          },
+          "web": { "$ref": "#/$defs/web_observations" }
         }
       }
     },
@@ -457,6 +458,57 @@
     }
   },
   "$defs": {
+    "web_observations": {
+      "type": "object",
+      "description": "spec/report.md, \"Web observations\": for a domain or url asset, what the web collector observed of each read, for an agent or a later run to read without prose. Observations, never permissions: reachable from a vantage is not unauthorized access, and authorization is never assessed. The vocabularies are versioned in rules_version (observations); a consumer must tolerate a value it does not know.",
+      "required": ["sites", "not_assessed"],
+      "additionalProperties": false,
+      "properties": {
+        "not_assessed": { "type": "array", "items": { "type": "string" }, "description": "What no static read of an entry point assesses, on every web asset: javascript_not_executed, external_scripts_not_read, authenticated_flow_not_tested, authorization_not_assessed." },
+        "sites": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "declared", "first_party", "observations"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "declared": { "type": "boolean", "description": "The operator declared this site." },
+              "first_party": { "type": "boolean", "description": "A read of it carried first-party evidence. A site with neither was read but is not established as the company's." },
+              "observations": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["request", "url", "reachability", "authentication_challenge", "authorization_assessment", "truncated", "redactions"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "request": { "type": "string", "description": "The request id; the asset's trace holds its decision." },
+                    "url": { "type": "string", "description": "Scheme, host and path only: never a query." },
+                    "redirect_of": { "type": "string", "description": "The request whose same-host redirect this read followed." },
+                    "collected_at": { "type": "string", "format": "date-time", "description": "When the site answered; a reused success keeps its earlier time. Absent when nothing answered." },
+                    "reason": { "type": "string", "description": "The gate's coverage reason for the read; absent for one sent and answered." },
+                    "status": { "type": "integer" },
+                    "reachability": { "enum": ["responded", "blocked", "certificate_unverified", "failed", "not_sent"], "description": "responded: the site answered (over a verified certificate where https), even when the gate then refused to wait for a retry. blocked: a firewall vendor's page answered. certificate_unverified: the certificate did not verify. failed: sent and not answered. not_sent: the gate did not send it." },
+                    "blocked_vendor": { "type": "string" },
+                    "authentication_challenge": { "enum": ["http_401", "login_redirect", "not_observed", "unknown", "not_applicable"], "description": "For a response only: a 401, a redirect to a recognized sign-in destination, not_observed for a 2xx without one (never 'no authentication'), unknown otherwise; not_applicable when nothing responded. A challenge is an observation, not proof that sign-in works." },
+                    "authorization_assessment": { "const": "not_assessed" },
+                    "truncated": { "type": "boolean" },
+                    "redactions": {
+                      "type": "array",
+                      "description": "What policy hid in the response, by kind (the value's class, else its rule); never a value.",
+                      "items": {
+                        "type": "object", "required": ["kind", "count"], "additionalProperties": false,
+                        "properties": { "kind": { "type": "string" }, "count": { "type": "integer", "minimum": 1 } }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "person_state": { "enum": ["finding", "accepted", "no_access_observed", "not_proven", "not_judged", "not_checked", "not_in_scope", "no_login_declared"] },
     "severity": { "enum": ["critical", "high", "medium", "low", "info"] },
     "asset_id": { "type": "string", "pattern": "^(domain|url|host|network|saas|repo|cloud):.+$" },

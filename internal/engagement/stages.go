@@ -1160,7 +1160,7 @@ func (r *run) reportInput(evidence map[string]string, judged map[string][]findin
 					}
 				}
 			}
-			in.RulesVersion = r.o.Version + ":web:" + web.BrowserDataVersion + ":preload:" + web.PreloadVersion + ":takeover:" + web.TakeoverVersion + ":senders:" + web.SenderTableVersion + ":login-redirect:" + web.LoginRedirectVersion
+			in.RulesVersion = r.o.Version + ":web:" + web.BrowserDataVersion + ":preload:" + web.PreloadVersion + ":takeover:" + web.TakeoverVersion + ":senders:" + web.SenderTableVersion + ":login-redirect:" + web.LoginRedirectVersion + ":observations:" + web.ObservationsVersion
 			wi := r.webInput(asset, *ra.Web)
 			ai.PopulationIncomplete = len(wi.Gaps) > 0 || ra.Web.Cut() || slices.ContainsFunc(wi.Names, func(n web.Name) bool { return n.Status == web.StatusNotChecked || n.Status == web.StatusInsufficient })
 			if len(wi.Restricted) > 0 {
@@ -1172,6 +1172,7 @@ func (r *run) reportInput(evidence map[string]string, judged map[string][]findin
 				ai.MailNotes = append(ai.MailNotes, ereport.Note{Kind: "mail_context", Source: ra.ID, Detail: fmt.Sprintf("Recon resolver control: %s at %s. A reserved-name control is a heuristic; it does not prove the resolver never rewrites other missing names.", r.reconResolver.Control, r.reconResolver.Address)})
 			}
 			ai.Redactions = web.RedactionHits(*ra.Web)
+			ai.Web = webObservations(web.Observe(*ra.Web))
 			ai.Unfingerprinted = web.Unfingerprinted(wi)
 			for _, n := range web.SiteNotes(wi) {
 				ai.WebNotes = append(ai.WebNotes, ereport.Note{Kind: "web_context", Source: n.Source, Detail: n.Detail})

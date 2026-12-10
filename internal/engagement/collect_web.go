@@ -9,6 +9,7 @@ import (
 
 	"github.com/b87/scheck/internal/collector/web"
 	"github.com/b87/scheck/internal/engagement/gate"
+	ereport "github.com/b87/scheck/internal/engagement/report"
 )
 
 // collectDomain reads a domain root through the gate with the web collector
@@ -247,3 +248,28 @@ func (r *run) suspendConfirmations(names []string) {
 
 // sessionSites totals hosts across assets without reclassifying requests whose
 // admission did not use first-party evidence (docs/spec/scope.md, "Resume").
+
+// webObservations copies the web collector's observed reads into the
+// report's terms, field for field: the report imports no collector
+// (docs/spec/report.md, "Web observations").
+func webObservations(o web.Observations) *ereport.WebObservations {
+	out := &ereport.WebObservations{Sites: []ereport.WebSite{}, NotAssessed: slices.Clone(o.NotAssessed)}
+	for _, s := range o.Sites {
+		site := ereport.WebSite{Name: s.Name, Declared: s.Declared, FirstParty: s.FirstParty, Observations: []ereport.WebObservation{}}
+		for _, x := range s.Observations {
+			w := ereport.WebObservation{Request: x.Request, URL: x.URL, RedirectOf: x.RedirectOf, Reason: x.Reason, Status: x.Status,
+				Reachability: x.Reachability, BlockedVendor: x.BlockedVendor, AuthenticationChallenge: x.AuthenticationChallenge,
+				AuthorizationAssessment: x.AuthorizationAssessment, Truncated: x.Truncated, Redactions: []ereport.RedactionCount{}}
+			if !x.CollectedAt.IsZero() {
+				at := x.CollectedAt
+				w.CollectedAt = &at
+			}
+			for _, r := range x.Redactions {
+				w.Redactions = append(w.Redactions, ereport.RedactionCount{Kind: r.Kind, Count: r.Count})
+			}
+			site.Observations = append(site.Observations, w)
+		}
+		out.Sites = append(out.Sites, site)
+	}
+	return out
+}

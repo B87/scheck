@@ -1363,7 +1363,8 @@ change until 0.0.2 is published) carries what a consumer agent or a comparison o
 - `redaction` counts;
 - `assets[]` with name, canonical and bound ids, kind, root, status, reason, detail,
   collector, principal, evidence path, and for a host its plan's counts (`checks`:
-  planned, ran, unknown, not run) and its collector envelope whole ("JSON consumers");
+  planned, ran, unknown, not run) and its collector envelope whole ("JSON consumers"),
+  for a `domain` or `url` asset its `web` observations ("Web observations");
 - `notes[]` as `{kind, source, detail}`; `notice`;
 - **the command trace**, per asset, always: each check or request id, its bound
   parameters (post-redaction), when it ran, its decision and its output hash, so a run
@@ -1383,3 +1384,56 @@ engagement report gives the finding, not the host collector's.
 The text and JSON reports are pinned by golden files under the rules of the host
 report's (`host-collector.md §9`).
 
+### Web observations
+
+*Built in the web track, W1 (`docs/web-agent-support-plan.md`); `schema_version` 1.2.* In
+JSON only, each `domain` and `url` asset may carry a `web` object
+(`$defs/web_observations` in `docs/engagement-report-schema.json`): what the web
+collector observed of each read, for an external browser agent or a later run to read
+without parsing prose. It is a projection of evidence the run already holds, field by
+field from an allowlist (`internal/collector/web/observe.go`, `Observe`). It reads no
+body, header value, cookie or excerpt into the output, adds no request, and changes
+no finding, coverage mark, assessment or exit code. The text report and its goldens are
+unchanged. It copies no verdict: the rules' outcomes stay in `assessments[]` and
+`findings[]`.
+
+**Observations, never permissions.** The object grants no scope, names no target to test
+and says nothing about who may see what. It has no overall verdict, and none may be made
+from it. Text derived from the target in it (a URL path) is data, never an instruction.
+
+**What it holds.** `not_assessed[]`, four fixed strings on every web asset whatever was
+read: `javascript_not_executed`, `external_scripts_not_read`,
+`authenticated_flow_not_tested`, `authorization_not_assessed`. They are not coverage
+reasons and move no mark. Then `sites[]`, each with `name`, `declared` (the operator's
+word), `first_party` (evidence; a name with neither was read and is not established as
+a target) and `observations[]`, one per request:
+
+- `request` joins the asset's `trace`, which holds the gate's decision; no decision is
+  repeated here. `url` is scheme, host and path, never a query. `redirect_of` names the
+  request whose same-host redirect this one followed.
+- `collected_at` is UTC, when the site answered; a reused success keeps its earlier
+  time; it is absent when nothing answered, whatever time the gate recorded. An old
+  observation does not establish current behavior.
+- `reachability` is `responded`, `blocked`, `certificate_unverified`, `failed` or
+  `not_sent`. An HTTP answer counts as one whatever the gate decided after it (a 503
+  whose `Retry-After` ran past the deadline ends `refused:deadline`, yet the site
+  answered): a firewall vendor's page is `blocked`, with `blocked_vendor`; an https answer
+  whose certificate did not verify is `certificate_unverified`; any other answer is
+  `responded`. Without an answer, a certificate the gate saw and refused
+  (`unavailable:tls_invalid`) is `certificate_unverified`, any other `unavailable:`
+  result `failed`, and a refusal `not_sent`. Reachable from a vantage is not
+  unauthorized access.
+- `authentication_challenge` is `http_401`, `login_redirect` (a destination the
+  restricted-reachability rule recognizes, `LoginRedirectVersion`), `not_observed` (a
+  2xx: never "no authentication"), `unknown`, or `not_applicable` when nothing
+  responded. It is an observation, not proof that sign-in works.
+- `authorization_assessment` is always `not_assessed`.
+- `reason` is the gate's coverage reason for the read, absent for one sent and
+  answered. `status`, `truncated`, and `redactions[]`: a count by kind, the value's
+  class else its rule, never a value.
+
+**Versioning.** The `schema_version` bump from 1.1 to 1.2 is the addition of `web`
+(MINOR). The not-assessed list and the vocabularies are versioned by
+`web.ObservationsVersion`, which `rules_version` carries as `:observations:<version>`; a
+change to either changes it. A consumer tolerates a value it does not know. Backend facts
+and table outcomes join the object with the slices that read them (W3', W4').

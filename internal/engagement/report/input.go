@@ -126,10 +126,12 @@ type AssetInput struct {
 	WebNotes             []Note
 	MailNotes            []Note
 	Unfingerprinted      []string
-	Name                 string
-	ID                   string
-	Kind                 string
-	Root                 bool
+	// Web is a domain or url asset's observed reads, nil otherwise.
+	Web  *WebObservations
+	Name string
+	ID   string
+	Kind string
+	Root bool
 	// Status and Reason are Recon's (collected, incomplete, failed,
 	// refused, not_collected) and the coverage reason when not collected.
 	Status string
