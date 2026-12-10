@@ -2655,47 +2655,77 @@ not declared public" assumes.
 
 ### G9 — collectors become integrations
 
-**Status: Slice 0 done** (2026-12-08); Slices 1 to 6 not started. The plan is
+**Status: design only** (2026-12-08); implementation not started. Decided 2026-12-10: the
+web and vibe-app track ([web-agent-support-plan.md](web-agent-support-plan.md), "Web and
+vibe-app track" below) is built first; G9's Supabase milestone follows its slice W4'. The plan is
 [integrations-refactor-plan.md](integrations-refactor-plan.md) and the design is
-[spec/integrations.md](spec/integrations.md) (design, not contract; each part becomes
-contract when its slice lands).
+[spec/integrations.md](spec/integrations.md). Each part becomes contract when its
+slice lands.
 
-**Delivers:** each network collector owns its collection, evidence, rules and coverage
-behind a small contract and an explicit registry, so that an ordinary provider change no
-longer edits stage dispatch, shared evidence types or the report. No check, rule,
-severity, question, wording or permission changes, and the wire names (`collector`,
-`gcp`) stay. The slices:
+**Delivers first: Supabase**, implemented in `internal/integrations/supabase` behind
+concrete typed functions and a thin explicit engine adapter. Existing collectors
+remain on their current paths. Supabase's feature spec must establish its surface,
+credentials, admission, findings and coverage before implementation. This architecture
+entry does not establish those checks or permissions.
+
+| Work | What |
+|---|---|
+| S1 | Define the Supabase feature and its narrow boundary; identify necessary gate and engine changes |
+| S2 | Implement Supabase through the gate, explicit dispatch and typed evidence/results |
+| S3 | Validate the feature, existing-collector regressions and maintainability; stop the handoff |
+| Later GCP baseline/CT | Refresh recorded baseline `48736e7`; CT1–CT10 before GCP moves, CT11 optional |
+| Later GCP Slices 1–3 | Move GCP, extract provider decisions and return assessment/report contributions; preserve behavior and wire formats |
+| Optional Slice 4 | Provider wording ownership, only with a separately reviewed format/compatibility decision |
+| Optional Slice 5 | Compare working Supabase and GCP boundaries; extract a common contract only where it simplifies callers; consider remaining migrations individually |
+| Optional Slice 6 | Gate encapsulation checkpoint when a concrete extension demonstrates the need |
+
+**First milestone, after W4': S1–S3, then stop.** A registry, other collector migrations and gate
+restructuring are not prerequisites. Necessary provider authentication/admission work
+is part of the specified feature; general gate restructuring is separate. A new
+input or shared report concept may require a core change without implying a framework
+is needed.
+
+**Sequence:** the web and vibe-app track W2a, W1, W2b, W3', W4' (decided 2026-12-10), then
+Supabase management as the depth path for `own_account` projects; GCP is the first
+subsequent migration candidate after Supabase. AWS is
+the next new provider after Supabase and needs its own feature spec. These later
+items do not start automatically. G2 and G4 remain after the GCP migration because
+they build on GCP. G3 is built and stays on web's existing path; CT12 precedes any
+change to web's collection/suspension/enrichment sequence.
+
+**Done when:** Supabase meets its feature acceptance criteria and the plan's S3
+checks; live gates, if required, are recorded separately and honestly. Later migration
+work is accepted against its own criteria. The criterion for module quality is local
+provider decisions, not eliminating every concrete import or requiring a registry.
+See the spec's "Deferred decisions and their triggers" for shared declarations,
+snapshot versions, stage readers, report wording and gate encapsulation.
+
+### Web and vibe-app track — published keys, scripts and backend exposure
+
+**Status: adopted 2026-12-10; W2a in progress, the rest not started.** The plan is
+[web-agent-support-plan.md](web-agent-support-plan.md); it is not contract, and no spec
+describes a request or a severity row that the build refuses today. It serves a
+consultant, or a small team, checking an app built with Lovable, Bolt, Replit or v0, with
+an external browser agent for the signed-in work.
 
 | Slice | What |
 |---|---|
-| 0 | The baseline: starting commit `48736e7` (G1 steps 1 to 5), the compatibility checklist, the contract fitted on paper to the four collectors, Supabase and AWS. Done |
-| CT | Characterization tests on the old paths (CT1 to CT12 in the plan), before any move; CT12, the web collector's Recon sequence, at the latest before Slice 2 |
-| 1 | GCP moves to `internal/integrations/gcp`; `scripts/depcheck.sh` covers both paths |
-| 2 | `internal/integration` and the registry; GCP's lifecycle leaves the engine |
-| 3 | Concrete GCP types leave shared stage state; stage documents keep their shape |
-| 4 | The report takes an integration's inputs; 4a is a named format change (reason text in `report.json`, schema MINOR bump), 4b moves GCP's rows |
-| 5 | Workspace, then GitHub, then web, one pull request each |
-| 6 | A design checkpoint on provider code in the gate |
+| W0 | Baseline of the current web evidence, with an SPA host answering `index.html` at a `.js` path and a mirror holding a Supabase anon key |
+| W2a | Redacted values classified in `internal/policy` at match time; `github.history_credential` stops filing the Supabase anon key (`AIza` keys keep firing: an unrestricted Google key can reach Gemini); a token hidden by a quoted `kv-secret` value is named, which fixes a missed `web.secret_in_response`. No new request |
+| W1 | `web-handoff.json`: facts and assessment gaps for the browser agent. No new request |
+| W2b | New secret detectors and classes: Supabase secret and service-role keys critical, AI-provider and sending keys high |
+| W3' | The app's own scripts read: HTML references plus one static same-origin hop, on by default for declared sites with evidence; a `spec/scope.md` amendment |
+| W4' | `supabase.table_anonymous_read`, a probe class for `own_account` projects only: a new root kind `saas: supabase:<ref>`, five `spec/scope.md` amendments, two severity-table rows, the interview's probe and authorization questions |
 
-Slices 0 to 4 are the first milestone.
+**Sequence** (decided 2026-12-10): W2a, W1, W2b, W3', W4', then G9's Supabase management.
+After W2a and W1, stop and try the handoff in one controlled browser-agent engagement.
+No probing of a Lovable Cloud backend until Lovable confirms in writing that owners may
+test it (the maintainer's action). Firebase checks and browser-capture import (W5) are
+deferred. The plan records decisions D1 to D13 and its open items, among them the release
+this track ships in.
 
-**Order, decided 2026-12-08 (maintainer):** the refactor's first milestone (Slices 0 to 4),
-then the Supabase collector, then AWS. Supabase's pull request is the acceptance test of
-the contract, and AWS is the provider that asks Slice 6's question. No other collector is
-built on the old shape before the milestone. G2 and G4 follow the refactor, because both
-build on the GCP collector and would otherwise be moved with it. G3 (probes) is built and
-moves with the web collector in Slice 5. Each new collector's checks are fixed with the
-`security-consultant` in its own roadmap entry.
-
-**Done when:** the plan's "First milestone and success criteria" hold for Slices 0 to 4,
-and each slice's own "Done when" there ([integrations-refactor-plan.md](integrations-refactor-plan.md)).
-Slices 5 and 6 close the rest.
-
-**Open** (the maintainer decides; `spec/integrations.md`, "Open decisions"): who owns
-provider locators and the interview (D1, which also decides whether Supabase's pull request
-touches the engine's locator table), the import rule (D2), ordering (D3), the follow-up
-table (D4), where C4 lives (D5), mailbox "current" (D6), the reader's width (D7), shared
-reason codes (D8), and whether Slice 3 versions snapshots before a reader exists.
+**Done when** each slice meets the "Done when" of its section in the plan; W4' also needs a
+lab project with seeded row level security states.
 
 ### G2 — first-party evidence from inventory
 
@@ -2758,7 +2788,7 @@ none abstains, `unavailable:content_type`). Text-file probes refuse only HTML ty
 - `security-consultant` review-mode pass on the probe list and signatures. The define
   output was partial (paths and signatures withheld), so the list is the implementer's.
 - The interview does not ask for a probe mode or the authorization block; the operator
-  writes them by hand. `spec/engagement.md`, "Intake: the engagement file", says authorization is
+  writes them by hand. Owned by the web and vibe-app track's W4' (decided 2026-12-10). `spec/engagement.md`, "Intake: the engagement file", says authorization is
   asked when a probe mode is chosen.
 - The Scope stage's first-party confirmation prompt (`spec/scope.md`, "First-party
   evidence") is not built; the operator writes `first_party` by hand.
@@ -3246,8 +3276,9 @@ output. J3 and J4 pass the 0.0.3 scope gates with scans enabled.
 
 ## Later, not scheduled
 
-- Supabase, then AWS (the order decided 2026-12-08, after G9's first milestone), then Azure
-  and Microsoft 365 collectors, on the integration contract of G9. Each has its roadmap entry
+- Supabase, then AWS (Supabase is G9's first milestone, decided 2026-12-08, after the web
+  and vibe-app track of 2026-12-10), then Azure
+  and Microsoft 365 collectors, following the integration boundaries of G9. Each has its roadmap entry
   written, with the `security-consultant`, when it is scheduled.
 - Other SaaS tenants (Slack, the payment provider's dashboard settings where an API
   allows it), and secrets shared in Drive, Slack or Notion.
