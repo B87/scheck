@@ -286,6 +286,12 @@ Extends `web.secret_in_response`; it keeps its one id (the claim, the fix and th
 secrets, are the same; the subject gains a script URL when W3' lands). No
 `web.secret_in_script` id.
 
+**Carried from W2a (#40):** a generic span that hides two listed detectors records only the
+first as its class, so the second detector's subject abstains instead of firing. W2b's
+classes should record every hidden detector, not one. The anon class's exact claim set
+(`iss`, `ref`, `role`, `iat`, `exp`) is still to be pinned against a real project's anon
+key.
+
 ### Key classification
 
 Classification happens in `internal/policy` before the marker exists, because no
