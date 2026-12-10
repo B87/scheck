@@ -5,6 +5,11 @@ Each part becomes contract when its implementation slice lands. The implementati
 sequence is in [integrations-refactor-plan.md](../integrations-refactor-plan.md),
 tracked as G9 in [ROADMAP.md](../ROADMAP.md).
 
+The web and vibe-app track ([web-agent-support-plan.md](../web-agent-support-plan.md),
+W2a to W4', decided 2026-12-10) is built before this design's first milestone; Supabase
+management follows W4' as the depth path for projects the client owns. Nothing else here
+changes.
+
 The first milestone builds Supabase behind concrete typed functions and a thin
 engine adapter. Existing collectors keep their current paths. GCP is the first
 later migration; a shared lifecycle and registry are considered only when those

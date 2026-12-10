@@ -1,13 +1,21 @@
 # Introduce integrations with Supabase, then migrate existing collectors
 
-Status: design only; implementation not started. **Build Supabase first**, using a
-concrete provider package and a thin engine adapter. GCP is the first later migration.
+Status: design only; implementation not started. **Build Supabase first among the
+providers**, using a concrete provider package and a thin engine adapter. GCP is the
+first later migration. Decided 2026-12-10: the web and vibe-app track
+([web-agent-support-plan.md](web-agent-support-plan.md), W2a, W1, W2b, W3', W4') is built
+first, and this plan's Supabase work follows W4' as the depth path for projects the client
+owns.
 The boundary is described in [spec/integrations.md](spec/integrations.md), tracked in
 [ROADMAP.md](ROADMAP.md), G9.
 
 ## Implementation handoff and stop condition
 
-The next implementation task is **S1–S3 below: define, build and validate Supabase**.
+The next implementation work is the web and vibe-app track, W2a then W1, W2b, W3' and W4'
+([web-agent-support-plan.md](web-agent-support-plan.md), decided 2026-12-10). **S1–S3
+below, define, build and validate Supabase, follow W4'**: the management integration is
+the depth path for `own_account` projects, and W4' fixes the outside view and the
+`spec/scope.md` amendments it shares with S1. This plan's content is otherwise unchanged.
 Do not execute the later GCP/refactor slices as part of that task. Do not build AWS,
 migrate another collector or create a universal framework merely because this file
 records possible future work.
