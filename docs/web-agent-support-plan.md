@@ -78,8 +78,8 @@ engagement already exists; do not introduce a second run command to focus on one
 | Slice | Deliverable | New target contact? | State |
 |---|---|---|---|
 | W0 | Baseline and agreed interpretation of the current web evidence, with two added cases | No | planned |
-| W2a | Classify public-by-design keys at match time; stop filing them; fix the `kv-secret` overlap | No | **in progress** (separate branch) |
-| W1 | Structured observations in `report.json` and explicit assessment gaps | No | **built** (in review) |
+| W2a | Classify public-by-design keys at match time; stop filing them; fix the `kv-secret` overlap | No | **merged** (#40, 2026-12-10) |
+| W1 | Structured observations in `report.json` and explicit assessment gaps | No | **merged** (#41, 2026-12-11) |
 | W2b | New secret detectors and classes, severity per class | No additional requests; finding behavior changes | planned |
 | W3' | Reads of the app's own scripts: HTML references plus one static same-origin hop | Yes; a gate surface and a `spec/scope.md` amendment | planned |
 | W4' | The Supabase anonymous-read check, `own_account` projects only | Yes; a new probe class, five `spec/scope.md` amendments and two severity-table rows | planned |
@@ -91,6 +91,11 @@ The order is W2a, W1, W2b, W3', W4', then G9's Supabase management (D12). W0 pre
 the slices whose behavior it pins. **Implement W2a and W1 first, then stop and try the
 handoff in one controlled browser-agent engagement** before W2b onward. W5 and Firebase
 are candidates, not an automatic queue.
+
+*Status 2026-12-11:* W2a (#40) and W1 (#41) are merged. A first blind pilot of the browser
+agent on the two lab apps (`lab/apps/`, #42) is recorded in
+`docs/eval/web-browser-pilot-2026-12-11.md` (#43). Whether it stands in for the controlled
+engagement, or a real app is still needed before W2b, is the maintainer's decision.
 
 Which release the track ships in is not decided; see "Open items".
 
@@ -116,7 +121,7 @@ remain unchanged by W0 and W1.
 **Done when:** each proposed handoff field has an existing evidence source and its
 unknown cases are defined. No field needs a new request to be populated.
 
-## W2a — Public keys are not credentials (in progress)
+## W2a — Public keys are not credentials (merged)
 
 A wrong finding in today's build, so it comes before any new check and needs no new
 request (D10).
@@ -323,6 +328,17 @@ first as its class, so the second detector's subject abstains instead of firing.
 classes should record every hidden detector, not one. The anon class's exact claim set
 (`iss`, `ref`, `role`, `iat`, `exp`) is still to be pinned against a real project's anon
 key.
+
+**Carried from the lab pilot (#42):** a public-by-design key on a page blocks the
+`web.version_disclosed` disproval it has nothing to do with. The rule
+(`internal/collector/web/http_rules.go`, `version`) disproves only when the body carries no
+redaction marker, and W2a redacts the Supabase anon key as `supabase-anon`; so Tallybook,
+which sends no version header, abstains with `unavailable:response_shape` instead of being
+disproved (`lab/apps/EXPECTED.md`, T6). A marker of a public class names what it hides and
+cannot hide a version banner. With W2b's classes, the disproval should ignore markers whose
+class is public and still abstain on any other marker. The same `!marked(p.Body)` test
+guards the JSON reading and `web.secret_in_response`'s disproval; check each when the
+classes land.
 
 ### Key classification
 
@@ -864,3 +880,4 @@ Not decided; each needs a decision before the slice that names it.
 | The `mapbox-secret` and `aws-key-pair` rows, and the high base of `supabase.table_anonymous_read` | W2b, W4' | Taken from the consultant's table, not from D1 to D13; confirm when each slice is specified |
 | Owners of interview questions 1 and 7 | W4' or earlier | Questions 2 to 6 are W4' items; 1 and 7 need a consumer in the same slice or are not asked |
 | Whether automated discovery beyond one hop or browser import earns its complexity | W5 | Defer until a real engagement demonstrates the need |
+| Whether one non-2xx entry page should stop `web.security_headers` for the whole origin | the next change to the web rules (W2b at the latest); a security-consultant question | Found by the lab pilot (#42, `lab/apps/EXPECTED.md`, L10 and T7). The rule (`internal/collector/web/http_rules.go`, `securityHeaders`) reads every entry page of an origin except `robots.txt` and `security.txt`, and any page with a `pageReason` (a 302 sign-in redirect, a 401 API) makes it abstain with `unavailable:http_status`, even when the 2xx pages show every header missing. Declaring the sign-in page as an intent URL, which the `web` block needs to show `login_redirect`, so costs the origin its header verdict. Options: judge 2xx pages only and leave a 3xx or 401 page out of the population; or, as for any incomplete population (`spec/scope.md`, "Responses"), fire on the 2xx pages read and never disprove. Either changes when the rule fires, so it needs the consultant's definition first |
