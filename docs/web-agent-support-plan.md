@@ -1,7 +1,7 @@
 # The web and vibe-app track: published keys, scripts, backend exposure and the browser-agent handoff
 
 Status: **adopted as the plan on 2026-12-10; not contract.** W2a is in progress on its own
-branch. Nothing else here is built, and no section of it changes a spec until its slice
+branch and W1 is built (2026-12-11, in review) as observations in `report.json`. Nothing else here is built, and no section of it changes a spec until its slice
 lands. This plan adds no permission to contact a target; every request surface it
 proposes is a decision recorded below and written into `spec/scope.md` by the slice that
 builds it.
@@ -79,7 +79,7 @@ engagement already exists; do not introduce a second run command to focus on one
 |---|---|---|---|
 | W0 | Baseline and agreed interpretation of the current web evidence, with two added cases | No | planned |
 | W2a | Classify public-by-design keys at match time; stop filing them; fix the `kv-secret` overlap | No | **in progress** (separate branch) |
-| W1 | Structured handoff and explicit assessment gaps | No | planned |
+| W1 | Structured observations in `report.json` and explicit assessment gaps | No | **built** (in review) |
 | W2b | New secret detectors and classes, severity per class | No additional requests; finding behavior changes | planned |
 | W3' | Reads of the app's own scripts: HTML references plus one static same-origin hop | Yes; a gate surface and a `spec/scope.md` amendment | planned |
 | W4' | The Supabase anonymous-read check, `own_account` projects only | Yes; a new probe class, five `spec/scope.md` amendments and two severity-table rows | planned |
@@ -171,20 +171,22 @@ secrets are asserted absent from every output and their markers present.
 **Done when:** the Supabase anon key is not filed from a mirror or a page, a specific
 key inside a generic span is classified, and existing reports change only by those rules.
 
-## W1 — Export facts and assessment limits for the browser agent
+## W1 — Facts and assessment limits for the browser agent
 
 ### Deliverable and ownership
 
-Produce an optional `web-handoff.json` alongside a run, derived from the typed evidence
-and judgments already available when the report is built. The engine owns file creation
-and run-artifact bookkeeping. Web owns the interpretation of its facts. Do not add
-another network path or parse the human-readable text report.
+Add to each `domain` and `url` asset of `report.json` an optional `web` object, derived
+from the typed evidence already available when the report is built. The engine copies it
+into the report's terms; web owns the interpretation of its facts. Do not add another
+network path or parse the human-readable text report.
 
-The artifact is a proposed new output format with its own initial schema version.
-Before implementation, define its opt-in CLI and output selection, persistence lifecycle
-and any required run-manifest changes in the run and report specs. Do not silently add
-fields to the strict existing `report.json` contract. Generating it during a run avoids
-readers for persisted Recon and Check snapshots.
+The first design was a separate `web-handoff.json`. On 2026-12-11 the maintainer agreed
+to fold it into the report: the file would have duplicated the verdicts and needed a
+flag, a resume rule and a hash link to the report it sat beside. This deliberately adds
+fields to `report.json`, as a MINOR bump (1.1 to 1.2) with a schema `$defs` entry,
+goldens and a section in `spec/report.md`, "Web observations". The text report is
+unchanged. Generating it during the report build avoids readers for persisted Recon and
+Check snapshots.
 
 Prefer a small projection function over existing types. No generic exporter registry,
 event bus, model dependency or external-agent SDK is needed. Add backend facts and table
@@ -201,6 +203,22 @@ outcomes when W3' and W4' land.
 | Existing rule IDs, verdicts, reasons and evidence references | Preserve the three existing verdicts; do not introduce an overall "secure" flag |
 | Capture limits | Truncated, redacted, blocked and not-read remain explicit |
 | Assessment gaps | JavaScript not executed, external scripts not read, authenticated flow not tested, authorization not assessed |
+
+**Decided in implementation (2026-12-11).**
+
+- No flag, no new file, no resume rule and no report hash link: the `web` block is part of
+  `report.json` and is written whenever the report is. It is JSON only. Verdicts are not
+  copied into it; they are in `assessments[]` and `findings[]`. An observation's
+  `request` joins the asset's `trace`, which holds the gate's decision.
+- `web.not_assessed[]` holds the four fixed gaps. `web.ObservationsVersion` versions them
+  and the vocabularies, and is part of `rules_version` as `:observations:<version>`.
+- Vocabularies: `reachability` is `responded`, `blocked`, `certificate_unverified`,
+  `failed` or `not_sent` (the last two beside the example below, which had only
+  `responded`); `authentication_challenge` is `http_401`, `login_redirect`,
+  `not_observed`, `unknown` or `not_applicable`; `authorization_assessment` is always
+  `not_assessed`. A URL carries no query. Redactions are counts by kind.
+- The example below is illustrative. The contract is `spec/report.md`, "Web
+  observations", and `$defs/web_observations` in `docs/engagement-report-schema.json`.
 
 Example shape, illustrative rather than a frozen schema:
 
@@ -227,7 +245,7 @@ Example shape, illustrative rather than a frozen schema:
 }
 ```
 
-The real schema also needs run identity, time, vantage and evidence linkage. Gap names
+The report's `run` block already carries run identity and vantage; the `web` block carries time and evidence linkage. Gap names
 belong to this artifact until deliberately mapped to existing coverage reasons; they
 must not silently change report verdict or exit semantics.
 
@@ -239,7 +257,7 @@ must not silently change report verdict or exit semantics.
 - `signed_in_read_not_assessed`
 - `rpc_storage_functions_not_assessed`
 
-Once W3' and W4' land, the handoff also carries, as observations and never as
+Once W3' and W4' land, the `web` block also carries, as observations and never as
 permissions: each declared app's scripts read and not read; the classes of key found,
 never values; backend references, declared or not; and for each table, fired,
 disproved, `no_rows_visible`, not run or not applicable. The tables that showed no rows
@@ -279,6 +297,20 @@ redaction-looking string must not create a trusted detector hit.
 **Done when:** an agent can distinguish "responded", "challenge observed" and
 "authorization not assessed" without interpreting prose, and the export caused no
 additional target contact. Review one controlled engagement before adding more fields.
+
+*Status 2026-12-11:* the first clause is built and tested (the vocabularies and the schema
+above; no request is added and the exit code and audit trail do not change). The review of one
+controlled engagement is not done, and is the next step before W2b. A first scheck run
+against the pilot apps (`lab/apps/`) found a redirect hop the gate halts before sending
+(`unavailable:redirect_not_entry_point`) reported as `failed`; `reachability` now reads
+the gate's `Sent`, so a read without a send line is `not_sent` whatever its decision.
+
+**Carried from W1 (#41, second review):** a 503 whose retry is then halted at admission
+by the deadline loses the earlier answer (`sendRetrying` keeps the halted attempt's
+result, which has no response), so the observation says `failed` with no status though
+the audit line has `status=503`; carry the earlier response forward as `cutRetry` does.
+And `Sent` means the send line was written: a read that dies waiting for the
+per-address throttle after it is `failed`, though nothing was dialled.
 
 ## W2b — New secret detectors and classes
 
@@ -824,8 +856,8 @@ Not decided; each needs a decision before the slice that names it.
 
 | Item | Needed by | Note |
 |---|---|---|
-| How an operator requests the handoff artifact and how the run records it | W1 | Proposed: optional output generated during Report; no new run mode or snapshot reader |
-| Exact handoff fields, enum meanings and version compatibility | W1 | Small typed projection with evidence references and explicit unknowns |
+| How an operator requests the handoff artifact and how the run records it | W1 | Decided 2026-12-11: no separate artifact; observations in `report.json` ("W1") |
+| Exact handoff fields, enum meanings and version compatibility | W1 | Decided 2026-12-11: `spec/report.md`, "Web observations", schema 1.2; revisit after the controlled engagement |
 | The release the track ships in (0.0.3 or later) and the slices' branches | before W1 | Not stated by the decisions above |
 | The script caps (25 per site, 5 MiB each, 20 MiB per site) | W3' | Starting points, to be measured on real builds |
 | The environment variable name for the Supabase key | W4' | `SCHECK_SUPABASE_KEY_<REF>` is an example |

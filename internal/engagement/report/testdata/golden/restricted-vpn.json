@@ -722,7 +722,7 @@
     "vantage": "vpn"
   },
   "scheck_version": "test",
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "summary": {
     "areas": {
       "assessed": 0,

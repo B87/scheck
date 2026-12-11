@@ -3,6 +3,7 @@ package report
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/b87/scheck/internal/finding"
 	"github.com/b87/scheck/internal/policy"
@@ -16,6 +17,18 @@ func withWebRoot(t *testing.T) Input {
 	a.Redactions = []policy.Hit{{Rule: "github-token", Bytes: 30}}
 	in.Egress = &EgressInput{Sites: []SiteInput{{Name: "example.com", Requests: 3, FirstParty: true}}}
 	a.WebNotes = []Note{{Kind: "web_context", Source: a.ID, Detail: "Entry points only: no authenticated login flow or loaded scripts were read."}}
+	at := time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
+	for _, id := range []string{"http1", "page1", "admin1"} {
+		a.NetworkTrace = append(a.NetworkTrace, Trace{Request: id, At: at, Decision: "sent"})
+	}
+	a.NetworkTrace = append(a.NetworkTrace, Trace{Request: "robots1", At: at, Decision: "unavailable:timeout"})
+	a.Web = &WebObservations{NotAssessed: []string{"javascript_not_executed", "external_scripts_not_read", "authenticated_flow_not_tested", "authorization_not_assessed"},
+		Sites: []WebSite{{Name: "example.com", Declared: true, FirstParty: true, Observations: []WebObservation{
+			{Request: "http1", URL: "http://example.com/", CollectedAt: &at, Status: 200, Reachability: "responded", AuthenticationChallenge: "not_observed", AuthorizationAssessment: "not_assessed", Redactions: []RedactionCount{}},
+			{Request: "page1", URL: "https://example.com/", CollectedAt: &at, Status: 200, Reachability: "responded", AuthenticationChallenge: "not_observed", AuthorizationAssessment: "not_assessed", Redactions: []RedactionCount{{Kind: "github-token", Count: 1}}},
+			{Request: "admin1", URL: "https://example.com/admin", RedirectOf: "page1", CollectedAt: &at, Status: 302, Reachability: "responded", AuthenticationChallenge: "login_redirect", AuthorizationAssessment: "not_assessed", Redactions: []RedactionCount{}},
+			{Request: "robots1", URL: "https://example.com/robots.txt", Reason: "unavailable:timeout", Reachability: "failed", AuthenticationChallenge: "not_applicable", AuthorizationAssessment: "not_assessed", Redactions: []RedactionCount{}},
+		}}}}
 	a.Judged = append(a.Judged,
 		Judgment{ID: finding.IDWebSecretInResponse, Asset: a.ID, Verdict: verdictFired, Subject: Subject{Kind: "secret_location", Key: "github-token:https://example.com/", Label: "GitHub token in https://example.com/"}, Reads: []string{"page1"}, Excerpt: "One GitHub token match was removed from the captured response before reporting", Details: map[string]any{"detector": "github-token", "count": 1}, NotChecked: []string{"Credential validity was not tested"}},
 		Judgment{ID: finding.IDWebPlaintextHTTP, Asset: a.ID, Verdict: verdictFired, Subject: Subject{Kind: "origin", Key: "http://example.com", Label: "http://example.com"}, Reads: []string{"http1"}, Attributes: []finding.Attribute{{Name: "password_form"}}, Excerpt: "HTTP serves a page containing a password input"},

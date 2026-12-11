@@ -14,7 +14,7 @@ import (
 
 // SchemaVersion is the engagement report's JSON schema version. It may
 // change freely until 0.0.2 is published (AGENTS.md, "Conventions").
-const SchemaVersion = "1.1"
+const SchemaVersion = "1.2"
 
 // Report is the engagement report. Field order and names follow
 // docs/engagement-report-schema.json.
@@ -580,6 +580,51 @@ type Asset struct {
 	// (docs/spec/report.md, "Coverage").
 	OldestCollectedAt *time.Time `json:"oldest_collected_at"`
 	Trace             []Trace    `json:"trace"`
+	// Web is what the web collector observed of a domain or url asset's
+	// reads, for an agent or a later run to read without prose
+	// (docs/spec/report.md, "Web observations"). JSON only.
+	Web *WebObservations `json:"web,omitempty"`
+}
+
+// WebObservations are a web asset's observed reads and what no read of an
+// entry point assesses. Observations, never permissions: reachable from a
+// vantage is not unauthorized access, and authorization is never assessed.
+type WebObservations struct {
+	Sites       []WebSite `json:"sites"`
+	NotAssessed []string  `json:"not_assessed"`
+}
+
+// WebSite is one read name: declared by the operator, first party on
+// evidence, or neither (read, but not established as the company's).
+type WebSite struct {
+	Name         string           `json:"name"`
+	Declared     bool             `json:"declared"`
+	FirstParty   bool             `json:"first_party"`
+	Observations []WebObservation `json:"observations"`
+}
+
+// WebObservation is one request's result; Request joins it to the trace,
+// which holds the gate's decision.
+type WebObservation struct {
+	Request                 string           `json:"request"`
+	URL                     string           `json:"url"`
+	RedirectOf              string           `json:"redirect_of,omitempty"`
+	CollectedAt             *time.Time       `json:"collected_at,omitempty"`
+	Reason                  string           `json:"reason,omitempty"`
+	Status                  int              `json:"status,omitempty"`
+	Reachability            string           `json:"reachability"`
+	BlockedVendor           string           `json:"blocked_vendor,omitempty"`
+	AuthenticationChallenge string           `json:"authentication_challenge"`
+	AuthorizationAssessment string           `json:"authorization_assessment"`
+	Truncated               bool             `json:"truncated"`
+	Redactions              []RedactionCount `json:"redactions"`
+}
+
+// RedactionCount is how many values of one kind policy hid in a response:
+// the value's class, else its rule; never the value.
+type RedactionCount struct {
+	Kind  string `json:"kind"`
+	Count int    `json:"count"`
 }
 
 // Trace is one command or request attempted on an asset.

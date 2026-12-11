@@ -2702,7 +2702,7 @@ snapshot versions, stage readers, report wording and gate encapsulation.
 
 ### Web and vibe-app track — published keys, scripts and backend exposure
 
-**Status: adopted 2026-12-10; W2a in progress, the rest not started.** The plan is
+**Status: adopted 2026-12-10; W2a in progress, W1 built (2026-12-11, in review), the rest not started.** The plan is
 [web-agent-support-plan.md](web-agent-support-plan.md); it is not contract, and no spec
 describes a request or a severity row that the build refuses today. It serves a
 consultant, or a small team, checking an app built with Lovable, Bolt, Replit or v0, with
@@ -2710,15 +2710,20 @@ an external browser agent for the signed-in work.
 
 | Slice | What |
 |---|---|
-| W0 | Baseline of the current web evidence, with an SPA host answering `index.html` at a `.js` path and a mirror holding a Supabase anon key |
+| W0 | Baseline of the current web evidence, with an SPA host answering `index.html` at a `.js` path and a mirror holding a Supabase anon key. The cases W1 reads are pinned by the handoff tests (`internal/collector/web/observe_test.go`, `internal/engagement/web_observations_test.go`, `cmd/scheck/web_observations_test.go`); the SPA `.js` case waits for W3' |
 | W2a | Redacted values classified in `internal/policy` at match time; `github.history_credential` stops filing the Supabase anon key (`AIza` keys keep firing: an unrestricted Google key can reach Gemini); a token hidden by a quoted `kv-secret` value is named, which fixes a missed `web.secret_in_response`. No new request |
-| W1 | `web-handoff.json`: facts and assessment gaps for the browser agent. No new request |
+| W1 | **Built, in review.** Web observations in `report.json` (schema 1.2): each `domain` and `url` asset's `web` block, facts and assessment gaps for the browser agent (`spec/report.md`, "Web observations"). No new request, no new file or flag |
 | W2b | New secret detectors and classes: Supabase secret and service-role keys critical, AI-provider and sending keys high |
 | W3' | The app's own scripts read: HTML references plus one static same-origin hop, on by default for declared sites with evidence; a `spec/scope.md` amendment |
 | W4' | `supabase.table_anonymous_read`, a probe class for `own_account` projects only: a new root kind `saas: supabase:<ref>`, five `spec/scope.md` amendments, two severity-table rows, the interview's probe and authorization questions |
 
+W1 was first designed as a separate `web-handoff.json` and folded into `report.json` on
+2026-12-11, with the maintainer's agreement: the file duplicated verdicts and needed a flag, a
+resume rule and a hash link to the report.
+
 **Sequence** (decided 2026-12-10): W2a, W1, W2b, W3', W4', then G9's Supabase management.
-After W2a and W1, stop and try the handoff in one controlled browser-agent engagement.
+After W2a and W1, stop and try the observations in one controlled browser-agent engagement
+(next step once W1 merges, before W2b).
 No probing of a Lovable Cloud backend until Lovable confirms in writing that owners may
 test it (the maintainer's action). Firebase checks and browser-capture import (W5) are
 deferred. The plan records decisions D1 to D13 and its open items, among them the release

@@ -336,16 +336,17 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 	}
 	hop := web("https", "sso.example.org", "/login")
 	hop.RedirectOf = res.RequestID
-	if r := g.Send(context.Background(), hop); r.Decision != "unavailable:redirect_out_of_scope" || r.Reason != "unavailable:redirect_out_of_scope" {
+	if r := g.Send(context.Background(), hop); r.Decision != "unavailable:redirect_out_of_scope" || r.Reason != "unavailable:redirect_out_of_scope" || r.Sent {
 		t.Errorf("a hop off scope: %+v", r)
 	}
 
 	// A hop to a page of the same site that is not an entry point is a
-	// coverage gap: the 3xx is the evidence.
+	// coverage gap: the 3xx is the evidence. Neither hop is sent, and the
+	// report's web block reads Sent to say so (lab/apps/EXPECTED.md).
 	home := g.Send(context.Background(), web("https", "www.example.com", "/home"))
 	en := web("https", "www.example.com", "/en/")
 	en.RedirectOf = home.RequestID
-	if got := g.Send(context.Background(), en); got.Decision != "unavailable:redirect_not_entry_point" || got.Reason != got.Decision {
+	if got := g.Send(context.Background(), en); got.Decision != "unavailable:redirect_not_entry_point" || got.Reason != got.Decision || got.Sent {
 		t.Errorf("a same-site hop off the entry points: %+v", got)
 	}
 
