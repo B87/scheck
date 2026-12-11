@@ -1041,12 +1041,17 @@ lab/
   score/                 the scorer and the result schema
   seal/                  canonicalize, hash, encrypt, record template, reveal check
   .terraform.lock.hcl    exact provider versions and hashes
+  apps/                  not the measured lab: two pilot apps (a seeded one and its
+                         control) for the web track's controlled browser-agent pilot,
+                         their answer key in the open (apps/EXPECTED.md)
 ```
 
 There is no Workspace module and no Workspace script: nothing is seeded in a tenant.
 Generated variables, unrevealed keys, checklists and state never land in either
-repository. `lab/` is created with the lab's first part, not before (AGENTS.md, "Do not
-scaffold empty abstractions ahead of their slice").
+repository. The rest of `lab/` is created with the lab's first part, not before (AGENTS.md, "Do not
+scaffold empty abstractions ahead of their slice"). `lab/apps/` came first, on 2026-12-11,
+for the web track's pilot (`docs/web-agent-support-plan.md`, W1): its faults and expected
+results are public, so nothing measured against it is blind.
 
 Public modules are readable by implementers on purpose. They must be: a lab that can
 harm third parties needs its code reviewed. Blindness does not come from hiding how a
