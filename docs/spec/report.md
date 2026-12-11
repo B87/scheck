@@ -1419,9 +1419,11 @@ a target) and `observations[]`, one per request:
   whose `Retry-After` ran past the deadline ends `refused:deadline`, yet the site
   answered): a firewall vendor's page is `blocked`, with `blocked_vendor`; an https answer
   whose certificate did not verify is `certificate_unverified`; any other answer is
-  `responded`. Without an answer, a certificate the gate saw and refused
-  (`unavailable:tls_invalid`) is `certificate_unverified`, any other `unavailable:`
-  result `failed`, and a refusal `not_sent`. Reachable from a vantage is not
+  `responded`. Without an answer, a read the gate never sent is `not_sent`: a refusal,
+  or a halt before the send line whatever its prefix (a redirect hop off the entry
+  points, `unavailable:redirect_not_entry_point`, or off scope). Of the reads it sent,
+  a certificate the gate saw and refused (`unavailable:tls_invalid`) is
+  `certificate_unverified` and any other is `failed`. Reachable from a vantage is not
   unauthorized access.
 - `authentication_challenge` is `http_401`, `login_redirect` (a destination the
   restricted-reachability rule recognizes, `LoginRedirectVersion`), `not_observed` (a

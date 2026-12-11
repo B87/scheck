@@ -300,7 +300,17 @@ additional target contact. Review one controlled engagement before adding more f
 
 *Status 2026-12-11:* the first clause is built and tested (the vocabularies and the schema
 above; no request is added and the exit code and audit trail do not change). The review of one
-controlled engagement is not done, and is the next step before W2b.
+controlled engagement is not done, and is the next step before W2b. A first scheck run
+against the pilot apps (`lab/apps/`) found a redirect hop the gate halts before sending
+(`unavailable:redirect_not_entry_point`) reported as `failed`; `reachability` now reads
+the gate's `Sent`, so a read without a send line is `not_sent` whatever its decision.
+
+**Carried from W1 (#41, second review):** a 503 whose retry is then halted at admission
+by the deadline loses the earlier answer (`sendRetrying` keeps the halted attempt's
+result, which has no response), so the observation says `failed` with no status though
+the audit line has `status=503`; carry the earlier response forward as `cutRetry` does.
+And `Sent` means the send line was written: a read that dies waiting for the
+per-address throttle after it is `failed`, though nothing was dialled.
 
 ## W2b — New secret detectors and classes
 

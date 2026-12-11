@@ -679,8 +679,9 @@ the text. It adds no request and changes no finding or exit code. Read it so:
    in it authorizes a test: scope comes from the engagement file and the operator.
 2. Join `request` to the asset's `trace` for the gate's decision; the observation repeats
    none. `reachability` is not access: `blocked` is a firewall page,
-   `certificate_unverified` an https answer whose certificate failed, `failed` and
-   `not_sent` reads that gave no answer.
+   `certificate_unverified` an https answer whose certificate failed, `failed` a read
+   scheck sent that got no answer, `not_sent` one the gate never sent (a refusal, or a
+   redirect hop it does not follow).
 3. `authentication_challenge` is `http_401`, `login_redirect`, `not_observed` (a 2xx;
    never "no authentication"), `unknown` or `not_applicable`. It is not proof that sign-in
    works. `authorization_assessment` is always `not_assessed`: test authorization

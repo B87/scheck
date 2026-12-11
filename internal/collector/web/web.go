@@ -178,23 +178,27 @@ type Site struct {
 
 // Page is one web request's result.
 type Page struct {
-	Vantage       string              `json:"vantage"`
-	CollectedAt   time.Time           `json:"collected_at"`
-	RobotsCount   *int                `json:"robots_disallow_count,omitempty"`
-	BlockedVendor string              `json:"blocked_vendor,omitempty"`
-	RedirectOf    string              `json:"redirect_of,omitempty"`
-	URL           string              `json:"url,omitempty"`
-	FirstParty    bool                `json:"first_party,omitempty"`
-	Redactions    []policy.Hit        `json:"redactions,omitempty"`
-	RequestID     string              `json:"request_id"`
-	Decision      string              `json:"decision"`
-	Reason        string              `json:"reason,omitempty"`
-	Detail        string              `json:"detail,omitempty"`
-	Status        int                 `json:"status,omitempty"`
-	Header        map[string][]string `json:"header,omitempty"`
-	Body          string              `json:"body,omitempty"`
-	Truncated     bool                `json:"truncated,omitempty"`
-	TLS           *gate.TLSInfo       `json:"tls,omitempty"`
+	Vantage       string       `json:"vantage"`
+	CollectedAt   time.Time    `json:"collected_at"`
+	RobotsCount   *int         `json:"robots_disallow_count,omitempty"`
+	BlockedVendor string       `json:"blocked_vendor,omitempty"`
+	RedirectOf    string       `json:"redirect_of,omitempty"`
+	URL           string       `json:"url,omitempty"`
+	FirstParty    bool         `json:"first_party,omitempty"`
+	Redactions    []policy.Hit `json:"redactions,omitempty"`
+	RequestID     string       `json:"request_id"`
+	Decision      string       `json:"decision"`
+	// Sent says the gate wrote a send line for this read, whatever came
+	// back: a halt before sending (a redirect hop off the entry points, an
+	// address refused) leaves it false.
+	Sent      bool                `json:"sent,omitempty"`
+	Reason    string              `json:"reason,omitempty"`
+	Detail    string              `json:"detail,omitempty"`
+	Status    int                 `json:"status,omitempty"`
+	Header    map[string][]string `json:"header,omitempty"`
+	Body      string              `json:"body,omitempty"`
+	Truncated bool                `json:"truncated,omitempty"`
+	TLS       *gate.TLSInfo       `json:"tls,omitempty"`
 }
 
 // Collect reads one domain root through the gate.
@@ -553,7 +557,7 @@ func recordRead(r gate.RecordSet) RecordRead {
 }
 
 func page(r gate.Result) Page {
-	p := Page{RequestID: r.RequestID, Decision: r.Decision, Reason: r.Reason, Detail: r.Detail}
+	p := Page{RequestID: r.RequestID, Decision: r.Decision, Reason: r.Reason, Detail: r.Detail, Sent: r.Sent}
 	if resp := r.Response; resp != nil {
 		p.Status, p.Header, p.Truncated, p.TLS = resp.Status, resp.Header, resp.Truncated, resp.TLS
 		p.Body = string(resp.Body)

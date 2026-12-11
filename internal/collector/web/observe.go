@@ -147,13 +147,15 @@ func answered(reach string) bool {
 // ran past the deadline ends refused:deadline but the site answered. Then
 // a firewall vendor's challenge page, or an https answer whose certificate
 // did not verify, is not the application responding. Without an HTTP
-// answer, a certificate the gate saw and refused (unavailable:tls_invalid)
-// is certificate_unverified; any other unavailable read failed, and
-// anything else was not sent.
+// answer, a read the gate never sent (no send line: a refusal, or a halt
+// such as a redirect hop off the entry points) is not_sent, whatever its
+// decision's prefix; of the reads it sent, a certificate the gate saw and
+// refused (unavailable:tls_invalid) is certificate_unverified and any other
+// failed.
 func reachability(p Page) string {
-	sent := p.Decision == gate.DecisionSent || p.Decision == gate.DecisionReused
+	succeeded := p.Decision == gate.DecisionSent || p.Decision == gate.DecisionReused
 	switch {
-	case p.Status != 0 || sent:
+	case p.Status != 0 || succeeded:
 		if blocked(p) != "" {
 			return ReachBlocked
 		}
@@ -164,12 +166,15 @@ func reachability(p Page) string {
 			return ReachFailed
 		}
 		return ReachResponded
+	case !p.Sent:
+		// The gate stopped it before sending, whatever the decision's
+		// prefix: unavailable:redirect_not_entry_point is a halt, not a
+		// site that failed to answer.
+		return ReachNotSent
 	case p.Decision == "unavailable:tls_invalid" && p.TLS != nil:
 		return ReachCertUnverified
-	case strings.HasPrefix(p.Decision, "unavailable:"):
-		return ReachFailed
 	}
-	return ReachNotSent
+	return ReachFailed
 }
 
 // challenge reads only what the restricted-reachability rule already

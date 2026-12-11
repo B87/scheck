@@ -37,7 +37,7 @@ func TestObserveClassifiesEachRead(t *testing.T) {
 	forbidden.Status = 403
 	cert := goodPage("https://example.com/")
 	cert.TLS = &gate.TLSInfo{Verified: false}
-	failed := Page{URL: "https://example.com/", RequestID: "r-failed", Decision: "unavailable:timeout"}
+	failed := Page{URL: "https://example.com/", RequestID: "r-failed", Decision: "unavailable:timeout", Sent: true}
 	refused := Page{URL: "https://example.com/", RequestID: "r-refused", Decision: "refused:excluded"}
 	for _, tc := range []struct {
 		name               string
@@ -119,12 +119,13 @@ func TestObserveCarriesNoTargetValues(t *testing.T) {
 // Results shaped as the gate returns them (reproduced against the gate in
 // review): a refused certificate keeps its TLS evidence and a collection
 // time; a Retry-After past the deadline ends refused:deadline yet keeps the
-// site's answer. Each reads as what happened, never as unsent, and a time
-// is kept only for a read the site answered.
+// site's answer; a redirect hop off the entry points is halted before any
+// send line (found by the lab/apps pilot). Each reads as what happened, and a
+// time is kept only for a read the site answered.
 func TestObserveReadsGateResultsAsTheyHappened(t *testing.T) {
 	at := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
-	result := func(decision, reason string, resp *gate.Response) Page {
-		p := page(gate.Result{RequestID: "g1", Decision: decision, Reason: reason, Response: resp})
+	result := func(decision, reason string, sent bool, resp *gate.Response) Page {
+		p := page(gate.Result{RequestID: "g1", Decision: decision, Reason: reason, Sent: sent, Response: resp})
 		p.URL = "https://example.com/"
 		return p
 	}
@@ -135,16 +136,22 @@ func TestObserveReadsGateResultsAsTheyHappened(t *testing.T) {
 		vendor, reason   string
 		hasTime          bool
 	}{
-		{"certificate refused", result("unavailable:tls_invalid", "unavailable:tls_invalid", &gate.Response{TLS: &gate.TLSInfo{Verified: false}, CollectedAt: at}),
+		{"certificate refused", result("unavailable:tls_invalid", "unavailable:tls_invalid", true, &gate.Response{TLS: &gate.TLSInfo{Verified: false}, CollectedAt: at}),
 			ReachCertUnverified, ChallengeNotApplic, "", "unavailable:tls_invalid", true},
-		{"handshake refused", result("unavailable:tls_handshake", "unavailable:tls_handshake", &gate.Response{CollectedAt: at}),
+		{"handshake refused", result("unavailable:tls_handshake", "unavailable:tls_handshake", true, &gate.Response{CollectedAt: at}),
 			ReachFailed, ChallengeNotApplic, "", "unavailable:tls_handshake", false},
-		{"firewall answer past the deadline", result("refused:deadline", "limit_reached", &gate.Response{Status: 503, Body: []byte("<html>Just a moment...</html>"), TLS: &gate.TLSInfo{Verified: true}, CollectedAt: at}),
+		{"firewall answer past the deadline", result("refused:deadline", "limit_reached", true, &gate.Response{Status: 503, Body: []byte("<html>Just a moment...</html>"), TLS: &gate.TLSInfo{Verified: true}, CollectedAt: at}),
 			ReachBlocked, ChallengeNotApplic, "Cloudflare", "limit_reached", true},
-		{"plain answer past the deadline", result("refused:deadline", "limit_reached", &gate.Response{Status: 503, TLS: &gate.TLSInfo{Verified: true}, CollectedAt: at}),
+		{"plain answer past the deadline", result("refused:deadline", "limit_reached", true, &gate.Response{Status: 503, TLS: &gate.TLSInfo{Verified: true}, CollectedAt: at}),
 			ReachResponded, ChallengeUnknown, "", "limit_reached", true},
-		{"refused before sending", result("refused:excluded", "excluded_by_operator", nil),
+		{"refused before sending", result("refused:excluded", "excluded_by_operator", false, nil),
 			ReachNotSent, ChallengeNotApplic, "", "excluded_by_operator", false},
+		{"redirect hop off the entry points", result("unavailable:redirect_not_entry_point", "unavailable:redirect_not_entry_point", false, nil),
+			ReachNotSent, ChallengeNotApplic, "", "unavailable:redirect_not_entry_point", false},
+		{"redirect hop off scope", result("unavailable:redirect_out_of_scope", "unavailable:redirect_out_of_scope", false, nil),
+			ReachNotSent, ChallengeNotApplic, "", "unavailable:redirect_out_of_scope", false},
+		{"timed out after sending", result("unavailable:timeout", "unavailable:timeout", true, nil),
+			ReachFailed, ChallengeNotApplic, "", "unavailable:timeout", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o := observed(t, tc.p)

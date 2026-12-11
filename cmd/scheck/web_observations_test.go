@@ -10,7 +10,7 @@ import (
 )
 
 // A url root's report carries what was observed of each read
-// (docs/spec/report.md, "Web observations"). Offline, every read failed:
+// (docs/spec/report.md, "Web observations"). Offline, nothing answers:
 // none may read as an answer, and authorization is never assessed.
 func TestRunReportCarriesWebObservations(t *testing.T) {
 	state := hermetic(t)

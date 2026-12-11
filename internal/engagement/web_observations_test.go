@@ -27,7 +27,7 @@ func TestWebObservationsMatchTheReportSchema(t *testing.T) {
 	waf.Body = "just a moment"
 	pages := []web.Page{ok("https://example.com/", 200), ok("https://example.com/a", 401), ok("https://example.com/b", 302), ok("https://example.com/c", 404), waf,
 		{URL: "https://example.com/d", RequestID: "d", Decision: gate.DecisionSent, Status: 200, CollectedAt: now, TLS: &gate.TLSInfo{}},
-		{URL: "https://example.com/e", RequestID: "e", Decision: "unavailable:timeout"},
+		{URL: "https://example.com/e", RequestID: "e", Decision: "unavailable:timeout", Sent: true},
 		{URL: "https://example.com/f", RequestID: "f", Decision: "refused:excluded"}}
 	pages[0].Redactions = []policy.Hit{{Rule: "kv-secret", Bytes: 10, Class: "stripe-key"}}
 	obs := webObservations(web.Observe(web.Evidence{Sites: []web.Site{{Name: "example.com", Declared: true, Pages: pages}}}))
