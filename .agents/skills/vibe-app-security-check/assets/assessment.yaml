@@ -1,0 +1,53 @@
+# Companion worksheet only. Never pass this file to scheck run.
+# Copy to a private assessment directory outside the repo and scheck run directory.
+# null means unknown/not established. Empty lists grant no permissions.
+assessment_format: 1
+id: null
+started_at: null
+finished_at: null
+previous_assessment: null
+application:
+  name: null
+  url: null
+  environment: null
+  deployment_version: null
+  source_revision: null
+  source_matches_deployment: unknown
+authorization:
+  authorized_by: null
+  basis: null
+  permitted_origins: []
+  excluded_paths: []
+  allowed_actions: []
+  prohibited_actions: []
+  valid_until: null
+  test_limits: null
+  data_handling: null
+browser:
+  tool: null
+  isolation: null
+  enforcement: null
+  limitations: []
+accounts: [] # Alias, role and isolated context reference only; never credentials.
+expectations: [] # Each: id, statement, source (who declared the business rule).
+scheck:
+  version: null
+  engagement_file: null
+  intake_exit_code: null
+  run_directory: null
+  report_path: null
+  report_schema_version: null
+  exit_code: null
+  refused: []
+  incomplete: []
+  coverage_gaps: []
+  finding_refs: [] # Existing rule/asset/subject references; do not rewrite findings.
+  web_observation_refs: [] # assets[].web request ids that informed a case; observations, not permissions.
+cases: []
+evidence: []
+browser_findings: []
+coverage_gaps: []
+human_review:
+  reviewer: null
+  reviewed_at: null
+  disposition: pending
