@@ -65,6 +65,9 @@ Each entry has `id`, `producer` (`scheck`, `browser_tool` or `operator`),
 `observed_at`, `asset`, `actor` where relevant, `description`, `path_or_reference`,
 and `limitations`. Use a relative artifact path or a precise existing report/request
 reference. Distinguish browser actions/captures from scheck gate request IDs.
+A case planned from `assets[].web` cites the observation's `request` id (also listed
+in `scheck.web_observation_refs`); the observation is scheck's, the case's result is
+the browser's.
 
 Keep screenshot/response references only when those artifacts really exist and have
 been sanitized. If the browser exposes no network data, do not claim a status, body

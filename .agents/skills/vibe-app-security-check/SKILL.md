@@ -92,10 +92,21 @@ Keep original run files unchanged. Never work around a refusal through the brows
 or a direct HTTP/shell request. Understand whether it blocks the whole engagement
 or only one surface before continuing independently authorized tests.
 
-Use existing JSON and its evidence references. `web-handoff.json`, JavaScript-bundle
-inspection, browser imports and the Supabase integration are proposals in this
-checkout, not assumed capabilities. Consult the current build/specs if that changes.
-Do not implement missing features during a customer assessment.
+Use existing JSON and its evidence references. From report `schema_version` 1.2,
+each `url` and `domain` asset may carry `assets[].web`: what each anonymous read saw
+(`reachability`, `authentication_challenge`, `status`, `redactions` counts), keyed by
+`request` to the asset's `trace`. Read it as the scheck skill's "Read a web asset's
+observations" section says. It is an observation at `collected_at`, never a permission
+or a verdict; verdicts stay in `assessments` and `findings`. Its `not_assessed` list
+(JavaScript not executed, external scripts not read, no signed-in flow, authorization
+not assessed) names exactly what the browser tests exist to cover. A `login_redirect`
+or `http_401` page is a candidate sign-in surface, not proof that sign-in works; a
+`not_sent` read was never requested, so it says nothing about that URL. An older report
+has no `web` block: work from its findings and trace instead.
+
+JavaScript-bundle inspection, browser imports and the Supabase integration are still
+proposals in this checkout, not assumed capabilities. Consult the current build/specs
+if that changes. Do not implement missing features during a customer assessment.
 
 ## Plan and perform a small set of browser tests
 

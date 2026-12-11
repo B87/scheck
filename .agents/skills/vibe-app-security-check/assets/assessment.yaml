@@ -36,11 +36,13 @@ scheck:
   intake_exit_code: null
   run_directory: null
   report_path: null
+  report_schema_version: null
   exit_code: null
   refused: []
   incomplete: []
   coverage_gaps: []
   finding_refs: [] # Existing rule/asset/subject references; do not rewrite findings.
+  web_observation_refs: [] # assets[].web request ids that informed a case; observations, not permissions.
 cases: []
 evidence: []
 browser_findings: []
