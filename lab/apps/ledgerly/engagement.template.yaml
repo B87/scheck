@@ -1,0 +1,24 @@
+# scheck engagement for the ledgerly pilot app. scan.sh replaces LAB_IP with the
+# private address the app is bound to and runs it; do not run it by hand
+# against any other address.
+schema: 1
+engagement:
+  name: lab-ledgerly
+  operator: lab
+  timezone: UTC
+  trigger: routine
+roots:
+  # scheck reads a private address only inside a declared network root, and
+  # never loopback. This root makes the run exit 2: no collector reads
+  # network assets in this build.
+  - network: LAB_IP/32
+  - url: http://LAB_IP:4801/
+defaults:
+  probe: "off"
+  scan: "off"
+intent:
+  exposed_on_purpose:
+    - {url: http://LAB_IP:4801/account, audience: internet, reason: "customers sign in here"}
+    - {url: http://LAB_IP:4801/api/me, audience: internet, reason: "the app's own API"}
+  not_exposed:
+    - {url: http://LAB_IP:4801/admin, audience: vpn}

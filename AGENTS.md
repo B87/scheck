@@ -129,6 +129,7 @@ test passes.
 | `testdata/fixtures/<name>` | recorded exec fixtures (`manifest.yaml` + files) |
 | `test/live` | opt-in tests that spend real money (`make live`, build tag `live`) |
 | `test/containers`, `test/integ` | Docker images and `integration`-tagged tests |
+| `lab/apps` | two dependency-free Node pilot apps for the web track's browser-agent pilot: `ledgerly` (seeded) and `tallybook` (its control), `scan.sh` and `EXPECTED.md`, the answer key observed from a run. Not the sealed lab of `docs/spec/lab.md`; outside the Go module's packages |
 
 Everything is under `internal/`; nothing is importable from outside the module. New
 engagement packages arrive slice by slice with `docs/ROADMAP.md`; do not create them
