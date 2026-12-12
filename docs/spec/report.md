@@ -1303,8 +1303,9 @@ envelope of each host this session collected ([runs.md](runs.md), "Stop and resu
 from the envelope's ("The report", "Findings").
 
 
-JSON (`docs/engagement-report-schema.json`, `schema_version` `MAJOR.MINOR`, free to
-change until 0.0.2 is published) carries what a consumer agent or a comparison of runs
+JSON (`docs/engagement-report-schema.json`, `schema_version` `MAJOR.MINOR`; additions bump
+MINOR and renames, removals and type changes bump MAJOR, from v0.1.0, which is the first
+published release with the engagement report) carries what a consumer agent or a comparison of runs
 (0.0.3 G6) needs and the text leaves out:
 
 - `run: {started, session_started, directory, resumed}`, the scheck version and `rules_version`, so a

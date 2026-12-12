@@ -1,9 +1,13 @@
 # Working on scheck as an agent
 
-scheck is becoming a **security consultant in a CLI**: an engagement (intake → scope →
-recon → plan → check → analyze → report) across cloud accounts, SaaS tenants,
-repositories, hosts and websites, driven by context only the operator knows. Read
-`docs/VISION.md` first, then `docs/ROADMAP.md` for what is being built in which release.
+scheck is becoming **the deterministic evidence engine of a security assessment, mainly
+driven by agents and read by people**: an engagement (intake → scope → recon → plan →
+check → analyze → report) across cloud accounts, SaaS tenants, repositories, hosts,
+websites and the backends of apps built with AI tools, driven by context only the operator
+knows. Read `docs/VISION.md` first, then `docs/ROADMAP.md` for what is being built in which
+release. The first product, **v0.1.0** (decided 2026-12-12), is the vibe-coded app check,
+cut from `release/v0.0.3`; 0.0.2 and 0.0.3 were never published and their built work ships
+inside it (`docs/ROADMAP.md`, "v0.1.0").
 
 What exists today, released as v0.0.1, is the **host collector**: a read-only posture
 checker for one macOS or Linux host, local or over SSH. It becomes the collector for
@@ -18,19 +22,19 @@ operating manual for a coding agent in this repository.
 | Document | Role |
 |---|---|
 | `docs/VISION.md` | What scheck is for and its principles. Wins on direction. |
-| `docs/ROADMAP.md` | 0.0.2 (first engagement: Workspace, GitHub, domain, host; reading only), 0.0.3 (GCP, probes, host depth, comparing runs), 0.0.4 (model, scans, `auto`): slices and release gates |
+| `docs/ROADMAP.md` | v0.1.0 (the vibe-coded app check, with the built work of 0.0.2 (first engagement: Workspace, GitHub, domain, host; reading only) and 0.0.3 (GCP, probes, host depth, comparing runs) inside it; its gates), the paused GCP slices, and the unscheduled judgement and depth (model, scans, `auto`): slices and release gates |
 | `docs/spec/host-collector.md` | Contract of the built host collector. Wins on any conflict about host collection. |
 | `docs/spec/engagement.md`, `docs/spec/scope.md` | Designs for the engagement and its scope rules; each section becomes contract when its release lands |
 | `docs/spec/report.md`, `docs/spec/runs.md` | The engagement report contract, run directories, state and resume, and the comparison of two runs (`scheck diff`) |
 | `docs/spec/github-collector.md` | E5 gate, inventory, identity/repository-access, CI, secret metadata, provider alerts and confined mirror history |
 | `docs/spec/workspace-collector.md` | E6 credential, tenant binding, tenant inventory, identity/admin and observed 2-step verification rules; optional OAuth grant and Gmail forwarding metadata, mailbox tokens and coverage limits |
-| `docs/web-agent-support-plan.md` | The web and vibe-app track (adopted 2026-12-10, not contract): W2a (in progress), W1, W2b, W3', W4', then G9's Supabase management; decisions D1 to D13 and open items. Built before G9 (`docs/ROADMAP.md`, "Web and vibe-app track") |
+| `docs/web-agent-support-plan.md` | The web and vibe-app track (adopted 2026-12-10, not contract): W2a and W1 (merged), W2b, W3', W4' (all in v0.1.0), then G9's Supabase management; decisions D1 to D16 and open items. Built before G9 (`docs/ROADMAP.md`, "Web and vibe-app track") |
 | `docs/spec/integrations.md` | Design, not contract: Supabase first (after the web and vibe-app track's W4') behind concrete typed functions and an explicit engine adapter, followed by GCP as the first migration candidate; compatibility constraints and triggers for a later shared contract/registry (`docs/integrations-refactor-plan.md`, ROADMAP G9). Each part becomes contract when its slice lands |
 | `docs/spec/web-collector.md` | Design of the domain, email and web collector (E7): its reads, rules, takeover table and what the report never claims; contract when E7 lands |
 | `docs/spec/gcp-collector.md` | The GCP collector (0.0.3 G1, steps 1 to 5 built): credentials, the credential check, roots and binding, reads, the two reviewed `POST` classes, rules, coverage and wording; what the live test has not confirmed stays marked |
 | `docs/spec/model.md` | The model path (provider contract, agent loop, tools); kept offline |
 | `docs/spec/bounded.md` | The bounded yes/no decision arm (Jev), offline; the pattern behind the `auto` gate |
-| `docs/spec/lab.md` | The lab as OpenTofu code (GCP, GitHub, domains, hosts; no Workspace lab, Workspace observed read-only on the production tenant and never measured): pieces, the fault catalog with decoys and controls, seeding, the sealed answer key, scoring, safety and teardown. Design; seeders and rankers may read it, implementers never read a seed's key before its reveal |
+| `docs/spec/lab.md` | The lab as OpenTofu code (GCP, GitHub, domains, hosts, and the `app` piece, a local app with a team-owned Supabase project, added 2026-12-12; sealed bundles in this repository under `lab/sealed/`; no Workspace lab, Workspace observed read-only on the production tenant and never measured): pieces, the fault catalog with decoys and controls, seeding, the sealed answer key, scoring, safety and teardown. Design; seeders and rankers may read it, implementers never read a seed's key before its reveal |
 | `docs/examples/` | Engagement files an operator copies. The spec-steward keeps them true to the specs. |
 | `docs/eval/` | Recorded evidence: frozen criteria, evaluation results, acceptance passes. Appended, never rewritten. |
 | `docs/RELEASING.md` | Release runbook |
@@ -44,8 +48,9 @@ criteria (`docs/spec/host-collector.md §2.1`, `docs/eval/phase2-results.md`), s
 host asset's facts are assessed with posture rules. The
 model path — `internal/agent`, its three tools, the `llm` adapters — is kept, tested
 offline and reachable only from the hidden `scheck eval`. Do not wire it into a run and
-do not delete it: 0.0.4 plans to reuse it for Plan and Analyze, and only a passing record
-against frozen criteria puts a model on a default path.
+do not delete it: a later release may reuse it for Plan and Analyze (not scheduled,
+`docs/ROADMAP.md`, "Judgement and depth"; whether to keep J1 and J2 is undecided), and only
+a passing record against frozen criteria puts a model on a default path.
 
 ## Non-negotiables
 
@@ -438,14 +443,18 @@ version constant.
   2026-10-24 (PR #21), so `main` has the 0.0.2 engagement behaviour. That merge was not a
   release: the 0.0.2 gates were not run, `docs/eval/acceptance-0.0.2.md` does not exist
   and no tag was cut (`docs/eval/deferred-gates-0.0.2-2026-10-25.md`). The lab-measured
-  gates wait for v1.0.0 (`docs/ROADMAP.md`, "Release gates and the lab").
+  gates wait for v1.0.0 (`docs/ROADMAP.md`, "Release gates and the lab"). v0.1.0 is cut
+  from `release/v0.0.3`, whose name stays; its gates are the ones in `docs/ROADMAP.md`,
+  "v0.1.0 gates".
 - Exit codes: 0 ok, 1 findings, 2 incomplete, 3 usage/policy/canary. Do not invent a
   fifth.
 - The host report's `schema_version` is `MAJOR.MINOR` since v0.0.1: additions bump
   MINOR; renames, removals and type changes bump MAJOR
-  (`docs/spec/host-collector.md §6.4`). The engagement file and engagement report are
-  new in 0.0.2 and may change freely until 0.0.2 is published; do not build
-  compatibility shims or migrations for them.
+  (`docs/spec/host-collector.md §6.4`). The same rule applies to the engagement report
+  (`report.json`) and to `plan.json` from v0.1.0 (decided 2026-12-12), since agents pin
+  them. The engagement file's own compatibility rule is not decided (`docs/ROADMAP.md`,
+  "v0.1.0", "Open before the tag"); build no compatibility shims or migrations for the
+  file until it is.
 - Rules require recognized evidence; unknown is not safe or unsafe. Preserve coverage
   in JSON and text, and test partial evidence.
 - The engagement report is a contract (`docs/spec/report.md`, "The report") pinned by
@@ -499,7 +508,7 @@ code is tested offline in `make check`, and a change that breaks one is still wr
 ## The bounded arm (`internal/bounded`)
 
 R1 of `docs/spec/bounded.md` is implemented and offline; its pattern is the design of
-the `auto` gate planned for 0.0.4. Three rules hold, and a change that breaks one is
+the `auto` gate (not scheduled, `docs/ROADMAP.md`, "Judgement and depth"). Three rules hold, and a change that breaks one is
 wrong even if the arm scores better:
 
 - **Nothing is filed from the absence of an explanation.** Every decision rule needs an
@@ -528,6 +537,7 @@ claim of any kind.
 Registered and exiting 3: `--only`, SARIF, `--local-only`,
 the `anthropic` and `ollama` providers, and
 `--bounded-source openai|jev`. Tool-call emulation and chunking are not built. The
-remaining network-collector steps, scans, full scope and
-`auto` arrive with their slices in `docs/ROADMAP.md`. Do not scaffold empty abstractions
+remaining network-collector steps arrive with their slices in `docs/ROADMAP.md`
+(the paused GCP slices after the vibe-app check); scans, full scope and `auto` are not
+scheduled. Do not scaffold empty abstractions
 for any of them ahead of their slice.

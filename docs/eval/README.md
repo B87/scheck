@@ -33,6 +33,7 @@ contracts now live in `docs/spec/` (`host-collector.md`, `model.md`, `bounded.md
 | `e6-federation-2026-10-18.md` | Owner decision to build option A of the E6 step 4 federation blocker (`access.mfa[i].sign_in`), the AI DEFINE and client interview pass, first adversarial review fixes; re-review pending; offline only, no live tenant, no acceptance |
 | `deferred-gates-0.0.2-2026-10-25.md` | The 0.0.2 gates: none run, merged into `main` without them on 2026-10-24; the lab gates deferred to v1.0.0 on 2026-10-25; what remains unmeasured. Not an acceptance |
 | `web-browser-pilot-2026-12-11.md` | The web track's first blind browser-agent pilot: the app-assessment skill on the two lab apps, scored against `lab/apps/EXPECTED.md`; Ledgerly 6 found, 1 not tested; Tallybook no false positive. One run per app, not sealed, not an acceptance |
+| `recut-definition-2026-12-12.md` | The v0.1.0 re-cut: the `security-consultant`'s definition (AI, `claude-opus-5-5`) for the vibe-coded app check, each recommendation with the maintainer's disposition, and what stays open. No measurement, gate or acceptance; criteria not frozen |
 
 New releases add `acceptance-<version>.md` (see `../RELEASING.md`), and any model
 feature that becomes a default adds its frozen criteria and results here first.

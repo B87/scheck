@@ -12,3 +12,6 @@ scheck.yaml
 .engagements/
 # Agent worktrees: never tracked
 .claude/worktrees/
+
+# Browser tools (Playwright MCP) write logs into their working directory
+.playwright-mcp/

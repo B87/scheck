@@ -566,13 +566,13 @@ the SaaS asset's own `assets` entry can only lower that ceiling ("The scope gate
 `none` means no limit for that one setting, and `0` is rejected rather than read as
 "no limit". Reaching either ends the run as *incomplete*, never as a clean result. The
 authorization windows still bound probes and scans in a run whose timeout is `none`.
-`max_cost` is rejected until a model runs (0.0.4), so a file written for an earlier
+`max_cost` is rejected until a model runs (not scheduled), so a file written for an earlier
 release can never turn into unlimited spend.
 
 ```yaml
 limits:
   timeout: 1h        # none = no timeout
-  max_cost: 2.00     # USD of model spend; none = no cost limit (0.0.4 on)
+  max_cost: 2.00     # USD of model spend; none = no cost limit (not scheduled)
 ```
 
 The loop never re-runs a check that succeeded with the same inputs, so a run without a
