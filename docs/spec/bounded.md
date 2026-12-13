@@ -8,8 +8,8 @@ offline on scripted answers, and is reachable only from the hidden `scheck eval`
 
 The same pattern (code enumerates, Jev answers narrow yes/no questions, code decides)
 is the design of the proposed `auto` gate for probes and scans in
-[scope.md](scope.md#auto-an-experimental-decision-gate), planned for 0.0.4 in
-[../ROADMAP.md](../ROADMAP.md). The rules and evidence recorded here carry over to it.
+[scope.md](scope.md#auto-an-experimental-decision-gate), not scheduled in
+[../ROADMAP.md](../ROADMAP.md) ("Judgement and depth"). The rules and evidence recorded here carry over to it.
 
 Answer sources are attributed separately in every record. Scripted answers, a
 generative model asked the same questions, and Jev are never presented as one

@@ -16,7 +16,7 @@ run can resume from a saved output.
 | **1. Intake** | Ask what a consultant would ask (below). | Engagement file |
 | **2. Scope** | Expand the declared roots into assets with passive discovery and cloud inventory, drop what is excluded, record which assets have evidence of being first-party, and apply defaults. The resolved list is printed before anything beyond passive runs; only first-party confirmations wait for the operator. | Scope |
 | **3. Recon** | The inventory read per asset: SaaS tenant inventory, host facts, DNS, TLS, response headers, technology fingerprint. DNS beyond what Scope used to discover names (SPF, DMARC and declared DKIM selectors as TXT, MX, NS) is read here, per domain root and declared mail domain ([web-collector.md](web-collector.md#reads)). Lists what the context does not name: the accounts no handle names (the `recon` stanza) and the domains a Workspace tenant holds that are not roots. Reads inventory only (users, roles and admin assignments; members, owners, outside collaborators, invitations; the repository list with `pushed_at`; DNS; host and web reads, which have no selection), persists evidence and gives no verdict. Anything outside the roots is recorded, not contacted. | Asset map |
-| **4. Plan** | A checklist per asset type: the rules that apply, narrowed and ordered by context. Under a cap, which repositories and users are read first, and the declaration that chose them ("Plan selection and follow-ups"). Names the rules that will abstain for lack of a declaration. `--stop-after plan` prints it. With a model (0.0.4), hypotheses as well. | Plan |
+| **4. Plan** | A checklist per asset type: the rules that apply, narrowed and ordered by context. Under a cap, which repositories and users are read first, and the declaration that chose them ("Plan selection and follow-ups"). Names the rules that will abstain for lack of a declaration. `--stop-after plan` prints it. With a model (not scheduled), hypotheses as well. | Plan |
 | **5. Check** | Run every read only rules consume, in Plan's order (GitHub's per-repository reads by kind, then the mirror, 6a; per-user OAuth grants and Gmail forwarding, 6b), then the follow-up reads that rules named (F1, built in E9 step 7; "Plan selection and follow-ups") and, from 0.0.3, the probes and scans the asset's modes allow, through collectors that enforce scope. | Evidence |
 | **6. Analyze** | Every verdict is given here: each collector's rules over the evidence Recon and Check persisted, the host's posture rules, the multi-fact rules, then the context adjustments ("Severity in context"). Each rule ends as *fires*, *disproved* or *insufficient evidence*, the three outcomes every rule already has; a rule may name follow-up reads that would settle it, which go back to Plan. Notes where the evidence contradicts a declaration ("Context notes"). | Findings and follow-ups |
 | **7. Report** | Coverage per risk area, then findings for the people who will fix them: what, why it matters here, evidence, remediation. | Report |
@@ -315,8 +315,8 @@ filled:
 
 The block below is every key, including keys the interview does not ask ("Not
 asked") and entries written later (a Scope confirmation, an accepted risk). It is
-the schema, not a copy of a file `scheck init` emits. The file may change freely
-until 0.0.2 is published. The files under [../examples/](../examples/README.md) are
+the schema, not a copy of a file `scheck init` emits. Its compatibility rule is not
+decided ([../ROADMAP.md](../ROADMAP.md), "v0.1.0", "Open before the tag"). The files under [../examples/](../examples/README.md) are
 the ones to copy and run, one surface each and one that names the four roots 0.0.2
 reads. They use placeholders, and a credential never appears in them.
 

@@ -145,10 +145,12 @@ before the checks" rule in `docs/ROADMAP.md` describes.
 - Seed what you have actually seen in small companies, not what the roadmap's example
   tables list. Include issues you expect no planned check to find, and say how many,
   so the record can show the seeding was not shaped to the roadmap.
-- Write the labels and anything that reveals them (seeding scripts, notes) outside the
-  repository, at a path the user gives you, encrypted with a key the user holds.
-  Return only the hash of the sealed labels, their location, and the lab parts that
-  do not reveal the seeding.
+- Write the labels and anything that reveals them (the seed, private extras, seeding
+  scripts, notes) in plaintext only outside the repository, at a scratch path the user
+  gives you. The only copy that enters the repository is the bundle encrypted with
+  `age` to the recipients the user names, at `lab/sealed/<part>-<YYYY-MM-DD>.age`
+  (`docs/spec/lab.md`, "Sealing"); never commit plaintext. Return only the hash of the
+  sealed labels, the bundle's path, and the lab parts that do not reveal the seeding.
 - The acceptance record must name you as an AI agent with your model id.
 
 ### Rank (blind; separate session only)

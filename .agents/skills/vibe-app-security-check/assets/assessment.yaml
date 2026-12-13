@@ -13,6 +13,9 @@ application:
   deployment_version: null
   source_revision: null
   source_matches_deployment: unknown
+backend:
+  hosted_by: unknown # lovable_cloud, own_account (own Supabase), firebase, own_server or unknown; who said so goes in basis.
+  basis: null
 authorization:
   authorized_by: null
   basis: null

@@ -50,7 +50,7 @@ retest_result: null
 | `expected_behavior` | This particular completed case met its expectation; no global security claim |
 | `unexpected_behavior` | Observations contradict the stated expectation; assess evidence before raising a finding |
 | `inconclusive` | Attempted, but identity, control, response or other required evidence was insufficient |
-| `blocked` | Missing permission, isolation, scope enforcement, data handling or capability prevented execution |
+| `blocked` | Missing permission, isolation, scope enforcement, data handling or capability prevented execution. On a `lovable_cloud` or `unknown` backend, a test that needs a request built or altered by the agent is `blocked` with reason `backend_not_owned` |
 | `not_run` | Not attempted, for a recorded reason |
 
 For a retest use `retest_result`: `still_observed`, `no_longer_observed`,

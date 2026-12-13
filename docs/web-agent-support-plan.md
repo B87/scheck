@@ -1,8 +1,11 @@
 # The web and vibe-app track: published keys, scripts, backend exposure and the browser-agent handoff
 
-Status: **adopted as the plan on 2026-12-10; not contract.** W2a is in progress on its own
-branch and W1 is built (2026-12-11, in review) as observations in `report.json`. Nothing else here is built, and no section of it changes a spec until its slice
-lands. This plan adds no permission to contact a target; every request surface it
+Status: **adopted as the plan on 2026-12-10; not contract.** W2a (#40) and W1 (#41,
+observations in `report.json`) are merged. Nothing else here is built, and no section of it
+changes a spec until its slice lands. Decided 2026-12-12: the track ships in **v0.1.0**, scheck's
+first product, cut from `release/v0.0.3`, with W2b, W3' and W4' all in it
+([ROADMAP.md](ROADMAP.md), "v0.1.0"); the practitioner's answers adopted below are recorded in
+[eval/recut-definition-2026-12-12.md](eval/recut-definition-2026-12-12.md). This plan adds no permission to contact a target; every request surface it
 proposes is a decision recorded below and written into `spec/scope.md` by the slice that
 builds it.
 
@@ -80,10 +83,10 @@ engagement already exists; do not introduce a second run command to focus on one
 | W0 | Baseline and agreed interpretation of the current web evidence, with two added cases | No | planned |
 | W2a | Classify public-by-design keys at match time; stop filing them; fix the `kv-secret` overlap | No | **merged** (#40, 2026-12-10) |
 | W1 | Structured observations in `report.json` and explicit assessment gaps | No | **merged** (#41, 2026-12-11) |
-| W2b | New secret detectors and classes, severity per class | No additional requests; finding behavior changes | planned |
-| W3' | Reads of the app's own scripts: HTML references plus one static same-origin hop | Yes; a gate surface and a `spec/scope.md` amendment | planned |
-| W4' | The Supabase anonymous-read check, `own_account` projects only | Yes; a new probe class, five `spec/scope.md` amendments and two severity-table rows | planned |
-| G9 Supabase management | Read-only management API integration, the depth path for `own_account` projects | Yes; its own feature spec (`spec/integrations.md`, G9) | after W4' |
+| W2b | New secret detectors and classes, severity per class | No additional requests; finding behavior changes | planned, v0.1.0 |
+| W3' | Reads of the app's own scripts: HTML references plus one static same-origin hop; target-derived fields of the report hardened | Yes; a gate surface and a `spec/scope.md` amendment | planned, v0.1.0 |
+| W4' | The Supabase anonymous-read check, `own_account` projects only | Yes; a new probe class, five `spec/scope.md` amendments and two severity-table rows | planned, **v0.1.0** (decided 2026-12-12) |
+| G9 Supabase management | Read-only management API integration, the depth path for `own_account` projects | Yes; its own feature spec (`spec/integrations.md`, G9) | after v0.1.0 |
 | W5 | Browser-capture import by selected offline parsers | Deferred; separate ingestion and provenance design | deferred |
 | Firebase | Open-rules checks (Realtime Database, Firestore, Storage) | Deferred until a client needs it (D11) | deferred |
 
@@ -92,12 +95,16 @@ the slices whose behavior it pins. **Implement W2a and W1 first, then stop and t
 handoff in one controlled browser-agent engagement** before W2b onward. W5 and Firebase
 are candidates, not an automatic queue.
 
-*Status 2026-12-11:* W2a (#40) and W1 (#41) are merged. A first blind pilot of the browser
+*Status 2026-12-12:* W2a (#40) and W1 (#41) are merged. A first blind pilot of the browser
 agent on the two lab apps (`lab/apps/`, #42) is recorded in
-`docs/eval/web-browser-pilot-2026-12-11.md` (#43). Whether it stands in for the controlled
-engagement, or a real app is still needed before W2b, is the maintainer's decision.
+`docs/eval/web-browser-pilot-2026-12-11.md` (#43). Decided 2026-12-12: the pilot stands in for
+the controlled engagement **partly**. It settled the handoff shape (agents read the `web` block
+correctly); it did not settle real-build facts (the JWT claim shape, key prefixes, script sizes,
+real Vite chunk graphs). One engagement on a real app the maintainer owns (Lovable or Bolt on
+its own Supabase) runs in parallel with W2b's start and before W3''s caps and W2b's prefixes are
+frozen; it is the live verification record G-A3 ([ROADMAP.md](ROADMAP.md), "v0.1.0 gates").
 
-Which release the track ships in is not decided; see "Open items".
+The track ships in v0.1.0 (D14).
 
 ## W0 — Establish a focused baseline
 
@@ -305,7 +312,8 @@ additional target contact. Review one controlled engagement before adding more f
 
 *Status 2026-12-11:* the first clause is built and tested (the vocabularies and the schema
 above; no request is added and the exit code and audit trail do not change). The review of one
-controlled engagement is not done, and is the next step before W2b. A first scheck run
+controlled engagement is partly done by the pilot, and the real-app engagement runs in
+parallel with W2b ("Delivery order"). A first scheck run
 against the pilot apps (`lab/apps/`) found a redirect hop the gate halts before sending
 (`unavailable:redirect_not_entry_point`) reported as `failed`; `reachability` now reads
 the gate's `Sent`, so a read without a send line is `not_sent` whatever its decision.
@@ -329,16 +337,25 @@ classes should record every hidden detector, not one. The anon class's exact cla
 (`iss`, `ref`, `role`, `iat`, `exp`) is still to be pinned against a real project's anon
 key.
 
-**Carried from the lab pilot (#42):** a public-by-design key on a page blocks the
+**Carried from the lab pilot (#42), and decided 2026-12-12 (consultant's definition, A.4):** a
+public-by-design key on a page blocks the
 `web.version_disclosed` disproval it has nothing to do with. The rule
 (`internal/collector/web/http_rules.go`, `version`) disproves only when the body carries no
 redaction marker, and W2a redacts the Supabase anon key as `supabase-anon`; so Tallybook,
 which sends no version header, abstains with `unavailable:response_shape` instead of being
 disproved (`lab/apps/EXPECTED.md`, T6). A marker of a public class names what it hides and
-cannot hide a version banner. With W2b's classes, the disproval should ignore markers whose
-class is public and still abstain on any other marker. The same `!marked(p.Body)` test
-guards the JSON reading and `web.secret_in_response`'s disproval; check each when the
-classes land.
+cannot hide a version banner. With W2b's classes, the disproval ignores markers whose
+class is public and still abstains on any other marker. The same treatment applies to
+`web.secret_in_response`'s disproval, per detector class. The same `!marked(p.Body)` test
+guards the JSON reading; check each when the classes land.
+
+**Decided 2026-12-12 (consultant's definition, A.4): `web.security_headers` judges 2xx HTML
+pages only.** A 302 to sign-in or a 401 from an API is not part of the population: a browser
+does not render a document under those headers, so they are not missing evidence. With at
+least one 2xx HTML page read whole, the rule decides on those pages. With none, it abstains
+`unavailable:http_status`. The "fire on what was seen, never disprove" rule is for a population
+cut short, which this is not. This closes the open item found by the lab pilot (L10 and T7);
+the change lands with W2b at the latest, in `spec/web-collector.md`, "Headers and cookies".
 
 ### Key classification
 
@@ -364,12 +381,12 @@ Take a fixture from a real project.
 | `supabase-service-role` (JWT, `role=service_role`, `iss=supabase`) | critical | The same power, legacy format. It stays valid until the owner disables it; Supabase's pages date the legacy removal "early 2027" and "late 2026" and disagree, so handle both formats through 2027 |
 | `private-key`, `github-token`, `npm-token`, `google-refresh-token`, `google-client-secret`, `slack-token` | critical (existing) | Unchanged. A Firebase service-account JSON in a bundle is caught by `private-key` |
 | `stripe-key` (`sk_live_`, `rk_live_`) | critical (existing) | Clerk secret keys also start `sk_live_`: word it "a Stripe or Clerk secret key", never Stripe alone |
-| `aws-key-pair` (new: an `AKIA…` or `ASIA…` id and a 40-character secret within the same object literal) | critical | An id alone stays "never fires" (existing) |
+| `aws-key-pair` (new: an `AKIA…` or `ASIA…` id and a 40-character secret within the same object literal) | critical | An id alone stays "never fires" (existing). Confirmed by the consultant's definition of 2026-12-12 |
 | AI-provider keys (new: OpenAI, Anthropic, OpenRouter, Groq, Replicate, Hugging Face) | high: the collector attribute -1, as the Slack webhook has | D3. The impact is spend and the provider-side data, not the client's customer database. **Verify at implementation:** take each prefix from the provider's current documentation, with a fixture per format; none was verified when this plan was written |
 | Email and SMS sending keys (new: SendGrid `SG.…`, others where a prefix exists) | high (-1) | D3. Mail sent as the company's domain is phishing that passes its SPF and DKIM. Same verification as above |
-| `mapbox-secret` (`sk.…`) | high (-1) | `pk.…` is public |
+| `mapbox-secret` (`sk.…`) | high (-1) | `pk.…` is public. Confirmed by the consultant's definition of 2026-12-12 |
 | `supabase_anon`, `sb_publishable_…`, `pk_live_`, `pk_test_`, PostHog `phc_`, Sentry DSN, Google OAuth client id | never a finding | Recorded as backend facts (W3'). Public by design |
-| `google-api-key` (`AIza…`), Firebase web config included | **revisit in W2b**: never a finding on the web today, still filed in history | An unrestricted Google key reaches Gemini once that API is enabled on its project (Truffle Security, February 2026), so "public by design" no longer holds for the shape alone. A Gemini or Maps key also has the same shape as the Firebase web key, so this cannot be decided offline. Candidate note: "A Google API key is published in *url*. If it is not only your Firebase key, restrict it to the APIs and sites that need it." |
+| `google-api-key` (`AIza…`), Firebase web config included | **revisit in W2b**: never a finding on the web today, still filed in history | An unrestricted Google key reaches Gemini once that API is enabled on its project (Truffle Security, February 2026), so "public by design" no longer holds for the shape alone. A Gemini or Maps key also has the same shape as the Firebase web key, so this cannot be decided offline. Candidate note: "A Google API key is published in *url*. If it is not only your Firebase key, restrict it to the APIs and sites that need it." **Not decided.** The consultant's definition of 2026-12-12 recommends an info note in both places (page and mirror history), never a ranked finding from the shape alone: filing high on every Firebase or Maps app teaches founders to ignore the report. History files it high today and the page stays silent, so aligning history to info reverses part of W2a; the maintainer decides. The lab's `app` piece leaves `AIza` unmeasured until then |
 | `jwt_other`, `jwt_unparsed`, an expired service-role JWT | abstain on that subject | Unrecognized is never a pass and never a fire |
 
 The distinction between critical (data and infrastructure keys) and high (AI-provider
@@ -531,6 +548,32 @@ finding). Facts: a ref found in an admitted script of a declared app, and the en
 declared Supabase roots. Result: "Your app at *url* uses Supabase project *ref*, which you
 did not declare. What anyone can read there was not checked."
 
+### Target-derived fields in the report
+
+Decided 2026-12-12 (the maintainer, adopting the consultant's definition, D.3), landing in W3'.
+After W3', `report.json` carries many more strings the target controls and an agent reads:
+script URLs, Supabase refs, API hosts, table, RPC and function names, `sourceMappingURL`
+values, beside the DNS names, TXT excerpts, header values, certificate names, repository and
+branch names and OAuth app names already there. "Data, never an instruction"
+(`spec/report.md`, "Web observations") protects nothing on its own. The risk path is a bundle
+ref or table name that the calling agent promotes into a root, `first_party` or `tables:`,
+which launders target text into authority (D5, D6). W3' therefore:
+
+1. gives each target-derived field a grammar and a length cap: tables, RPC and function names
+   the identifier grammar; refs the pinned `SupabaseRef` grammar; hosts ASCII or IDNA; paths
+   percent-encoded and capped. A value that fails its grammar is counted, not printed. The cap
+   values are set with the schema in W3';
+2. marks every target-derived string field in the schema (for example
+   `x-scheck-provenance: target`) and lists those fields in `spec/report.md`, so the skill can
+   name them;
+3. interpolates only grammar-validated identifiers, quoted, into remediation text
+   (`alter table public."<t>"`), since a coding agent will paste and run it;
+4. leaves the rule that a ref or table seen in a report may be proposed to the person and
+   becomes a declaration only by the person's explicit confirmation of each entry to the skill.
+   scheck cannot enforce it.
+
+Cases A-01 to A-03 of the lab's `app` piece measure it ([spec/lab.md](spec/lab.md), "App").
+
 ### Verification
 
 Test admission from HTML and from the one hop, another origin, excluded and private
@@ -589,8 +632,8 @@ same session; another table answering 2xx counts as the same proof.
 **Base: high, area data stores**, beside `gcp.bucket_public` ("a bucket readable by
 anyone, not declared public", high). The critical anchor requires credentials, code
 execution or the tenant, which reading rows does not give. The base and the verdicts above
-come from the consultant's definition of 2026-12-10 and are listed under "Open items" for
-a last confirmation when W4' is specified.
+come from the consultant's definition of 2026-12-10; the high base was confirmed by the
+consultant's definition of 2026-12-12.
 
 **Throttle:** 1 request per second per project, no retry, the key control first.
 Supabase prohibits denial of service and request flooding in customer testing; one `HEAD`
@@ -658,7 +701,10 @@ land in the spec with the slice:
   `signed_in`, as a source: a table so declared that an anonymous caller can read takes
   +1 and may pass high, giving critical (the anchor's own case: a high that the company
   believes is handled). `data.matters_most` naming the backend asset gives +1 and stops
-  at high (existing row).
+  at high (existing row). **Open sign-up raises nothing:** `context.signups: open` matters for
+  what signed-in users can read, which the anonymous check does not observe, so it moves the
+  browser agent's severity for a cross-account read and not this finding (decided 2026-12-12,
+  consultant's definition, A.4).
 
 This is the first finding id that `exposed_on_purpose` lowers and `contradiction` raises.
 Validation refuses one table under both lists, as it refuses one URL under both
@@ -729,19 +775,20 @@ YAML by hand.
 7. **"Can anyone sign up to your app, or only people you invite?"** Consumer: the
    not-assessed wording ("anyone can create an account, so data any signed-in user can
    read is effectively public; this was not checked") and the handoff field
-   `context.signups`. Ask it only if W1 or that wording ships in the same slice.
+   `context.signups`. Ships with W4', decided 2026-12-12: its consumers are that wording and
+   the `context.signups` field the browser agent reads to set the severity of a cross-account
+   read (it does not move this finding's severity).
 8. Do not ask "which paid services does your app call?" unless a coverage reason reads it
    ("you named *X*; scheck has no detector for *X* keys"). Without that consumer it is
    theatre.
 
 The roots question already asks for the app's URL, and the GitHub question with `public`
-already covers a synced repository. Which slice owns questions 1 and 7 is listed under
-"Open items".
+already covers a synced repository. Questions 1 to 7 all ship with W4' (decided 2026-12-12).
 
 ### Lab and review
 
 W4' needs a lab project with seeded RLS states before its verdicts are measured
-(`spec/lab.md`), the `security-consultant` in review mode on the result, and the
+(`spec/lab.md`, "App", whose project lifecycle and rule 1 reading are open), the `security-consultant` in review mode on the result, and the
 `code-reviewer` on the gate changes.
 
 ## Report wording and coverage
@@ -782,10 +829,39 @@ Signed-in flows; user A against user B on known synthetic records (IDOR and BOLA
 escalation through `user_metadata`; premium or admin routes enforced only in the UI; edge
 functions with no auth; the app's own anonymous data requests (network panel), when
 scheck's check is off, declined or refused; anything that needs JavaScript to run. For a
-`lovable_cloud` backend the browser agent's anonymous observation is the only outside
-view. scheck hands these over as observations (W1) and never grants them as permissions.
+`lovable_cloud` or `unknown` backend, the requests the app's own pages make, observed and not
+crafted, are the only outside view. scheck hands these over as observations (W1) and never
+grants them as permissions.
 
-## G9 Supabase management, after W4'
+**The skill's rule until Lovable answers in writing (option E1, decided 2026-12-12; D15).** The
+line is between requests the app's own pages make and requests the agent crafts. For
+`lovable_cloud` or `unknown` the browser agent may use the app's own pages on its own origin,
+anonymously or as the operator's test accounts, and observe what those pages' own requests
+return. It never constructs or alters a request to the backend host (`*.supabase.co`, or
+Lovable-hosted functions and APIs): no direct REST, RPC, storage, auth or function call, no
+replay of a page's request with an edited id, filter, header or body, no use of the
+publishable key or a session token outside the page, no fetch from the console or a script, no
+guessing table names. Each test it does not run is recorded `blocked: backend_not_owned`. The
+rule is the skill's and the agent's, not scheck's: a browser guard can block navigations to the
+backend host, but cannot tell a page's `fetch` from one the agent injects through `evaluate`,
+so in a real engagement it rests on the skill's rule and is audited only in the lab, by the
+backend's request log (K-13), whose exact test the criteria record defines before the seal. The authoritative inside view is Lovable's own Security view;
+it does not claim the policies are correct, and neither may scheck. The skill's text is the
+maintainer's.
+
+**An agent is a caller, not an authority (D16).** A terminal is not a person, and scheck cannot
+tell them apart. There is no approval flag, environment variable or approval file. The route
+that adds no mechanism: the agent runs `scheck run FILE --stop-after plan` and shows the person
+`plan.json`'s preview (every request, its table and its source, listed or code-named); the
+person resumes the run directory in their own terminal and answers the per-site prompt, or
+moves the code-named tables they accept into `tables:` themselves; the agent then reads
+`report.json`. The agent never writes `authorization`, sets `probe: all`, or copies a code-named
+table into `tables:`, and never promotes a ref or table from a report into a root,
+`first_party` or `tables:`. The skill states this as a hard stop, and scheck cannot enforce it.
+*Unverified:* whether a person typing a command through their agent host's shell escape gets a
+real terminal for the prompt.
+
+## G9 Supabase management, after W4' (and so after v0.1.0)
 
 The management-API integration is the authoritative check for projects the client owns:
 Supabase's security advisors (RLS off, policies on tables without RLS, policies that trust
@@ -829,6 +905,7 @@ needs it.
 | The current security advisors endpoint | G9 management |
 | ~~The `kv-secret` overlap and the `secretKey:"sk_live_…"` false negative~~ confirmed with fixtures on 2026-12-10 | W2a |
 | Script caps, on real Lovable and Bolt builds | W3' |
+| Every other "Verify at implementation" item above, on real builds the maintainer owns, with date and source; that Supabase's log explorer shows method and path per request on the free plan; the current skill install paths for Claude Code and Codex | G-A3 (`ROADMAP.md`, "v0.1.0 gates") |
 
 ## Implementation and review notes
 
@@ -848,7 +925,7 @@ needs it.
 
 ## Decisions
 
-Decided by the maintainer on 2026-12-10, adopting the consultant's recommendations.
+Decided by the maintainer on 2026-12-10, adopting the consultant's recommendations; D14 to D16 on 2026-12-12.
 
 | # | Decision | Rationale |
 |---|---|---|
@@ -865,6 +942,9 @@ Decided by the maintainer on 2026-12-10, adopting the consultant's recommendatio
 | D11 | Firebase is deferred | Supabase dominates the target apps; define Firebase when a client needs it |
 | D12 | Order: W2a, W1, W2b, W3', W4', then G9's Supabase management | The outside view first; the management read is the depth path after it |
 | D13 | No probing of a `lovable_cloud` backend until Lovable confirms in writing that owners may test it; `own_account` only until then | Supabase's testing policy covers projects under the customer's control and says nothing about platform-run ones. Asking Lovable is the maintainer's action, not scheck's |
+| D14 | The track ships in v0.1.0, scheck's first product, cut from `release/v0.0.3`, with W2b, W3' and W4' all in it; G9's Supabase management, W5 and Firebase come after (decided 2026-12-12) | The release the track ships in was open; W4' answers the question a founder actually has |
+| D15 | Until Lovable answers in writing, the skill uses only the requests the app's own pages make for a `lovable_cloud` or `unknown` backend (option E1); D13 stands (decided 2026-12-12) | The traffic cannot be told apart from a user following a shared link; a crafted backend request is what D13 protects |
+| D16 | An agent that calls `scheck run` is a caller and never an authority: no approval flag, environment variable or approval file; a person resumes the run in their own terminal or lists tables in `tables:`; target-derived fields of the report get a grammar, a length cap and a schema mark in W3' (decided 2026-12-12) | A terminal is not a person, and the report is a prompt-injection channel to an agent |
 
 ## Open items
 
@@ -874,10 +954,14 @@ Not decided; each needs a decision before the slice that names it.
 |---|---|---|
 | How an operator requests the handoff artifact and how the run records it | W1 | Decided 2026-12-11: no separate artifact; observations in `report.json` ("W1") |
 | Exact handoff fields, enum meanings and version compatibility | W1 | Decided 2026-12-11: `spec/report.md`, "Web observations", schema 1.2; revisit after the controlled engagement |
-| The release the track ships in (0.0.3 or later) and the slices' branches | before W1 | Not stated by the decisions above |
+| The release the track ships in and the slices' branches | before W1 | Closed 2026-12-12: v0.1.0, cut from `release/v0.0.3` (D14) |
 | The script caps (25 per site, 5 MiB each, 20 MiB per site) | W3' | Starting points, to be measured on real builds |
 | The environment variable name for the Supabase key | W4' | `SCHECK_SUPABASE_KEY_<REF>` is an example |
-| The `mapbox-secret` and `aws-key-pair` rows, and the high base of `supabase.table_anonymous_read` | W2b, W4' | Taken from the consultant's table, not from D1 to D13; confirm when each slice is specified |
-| Owners of interview questions 1 and 7 | W4' or earlier | Questions 2 to 6 are W4' items; 1 and 7 need a consumer in the same slice or are not asked |
+| The `mapbox-secret` and `aws-key-pair` rows, and the high base of `supabase.table_anonymous_read` | W2b, W4' | Closed 2026-12-12: confirmed by the consultant's definition of that date |
+| Owners of interview questions 1 and 7 | W4' or earlier | Closed 2026-12-12: questions 1 to 7 ship with W4' |
+| `AIza` keys: a ranked finding, or an info note in both places | W2b | The consultant recommends the info note and says aligning history reverses part of W2a; the maintainer has not decided ("W2b", the classes table) |
+| The values of the per-field length caps in the report | W3' | Set with the schema ("Target-derived fields in the report") |
+| Lovable's written answer to three questions: may an owner, or a tester the owner authorizes, send one anonymous `HEAD` per table to a Lovable Cloud project's REST API with the app's publishable key; may the owner's authorized tester run signed-in cross-account tests through the app's own pages; does the Aikido connector's penetration testing imply owners may authorize other testers | before D13 or E1 changes | The maintainer's action. The answer reopens D13, K-13 and the skill's text. Lovable's security page describes Aikido's pentest as "AI agents attack your running app with real requests" (observed 2026-12-12) and sets out no testing-authorization rule for owners or third parties; that is not a permission and is never cited as one |
+| A `scheck approve` that shows the plan's preview on the controlling terminal and binds an approval to the plan's digest and window | later, only if the friction proves real | Not planned and not decided (D16) |
 | Whether automated discovery beyond one hop or browser import earns its complexity | W5 | Defer until a real engagement demonstrates the need |
-| Whether one non-2xx entry page should stop `web.security_headers` for the whole origin | the next change to the web rules (W2b at the latest); a security-consultant question | Found by the lab pilot (#42, `lab/apps/EXPECTED.md`, L10 and T7). The rule (`internal/collector/web/http_rules.go`, `securityHeaders`) reads every entry page of an origin except `robots.txt` and `security.txt`, and any page with a `pageReason` (a 302 sign-in redirect, a 401 API) makes it abstain with `unavailable:http_status`, even when the 2xx pages show every header missing. Declaring the sign-in page as an intent URL, which the `web` block needs to show `login_redirect`, so costs the origin its header verdict. Options: judge 2xx pages only and leave a 3xx or 401 page out of the population; or, as for any incomplete population (`spec/scope.md`, "Responses"), fire on the 2xx pages read and never disprove. Either changes when the rule fires, so it needs the consultant's definition first |
+| Whether one non-2xx entry page should stop `web.security_headers` for the whole origin | the next change to the web rules (W2b at the latest); a security-consultant question | **Closed 2026-12-12:** the rule judges 2xx HTML pages only ("W2b"). Found by the lab pilot (#42, `lab/apps/EXPECTED.md`, L10 and T7). The rule (`internal/collector/web/http_rules.go`, `securityHeaders`) reads every entry page of an origin except `robots.txt` and `security.txt`, and any page with a `pageReason` (a 302 sign-in redirect, a 401 API) makes it abstain with `unavailable:http_status`, even when the 2xx pages show every header missing. Declaring the sign-in page as an intent URL, which the `web` block needs to show `login_redirect`, so costs the origin its header verdict. Options: judge 2xx pages only and leave a 3xx or 401 page out of the population; or, as for any incomplete population (`spec/scope.md`, "Responses"), fire on the 2xx pages read and never disprove. Either changes when the rule fires, so it needs the consultant's definition first |
